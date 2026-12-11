@@ -13,6 +13,10 @@ const state = vi.hoisted(() => ({
   /** The 'error' listener the ownership client registered, so a test can end its session. */
   ownershipClientError: null as ((error: Error) => void) | null,
   /** The pool's 'connect' listener, run on every new connection. */
+  /** The pool's options, whose `onConnect` the pool awaits for each new connection. */
+  poolOptions: null as {
+    onConnect?: (client: { query(sql: string): Promise<unknown> }) => Promise<void>;
+  } | null,
   poolConnect: null as
     | ((client: { query(sql: string): Promise<unknown>; on(event: string): unknown }) => void)
     | null,
@@ -69,6 +73,13 @@ vi.mock("pg", () => ({
     ) {
       if (event === "connect") state.poolConnect = listener;
       return this;
+    }
+
+    options: { onConnect?: (client: { query(sql: string): Promise<unknown> }) => Promise<void> } =
+      {};
+
+    constructor() {
+      state.poolOptions = this.options;
     }
 
     listenerCount() {
@@ -142,6 +153,7 @@ describe("dispatcher service lifecycle", () => {
     state.lockAcquired = true;
     state.ownershipClientError = null;
     state.poolConnect = null;
+    state.poolOptions = null;
     state.ownershipError = null;
     state.recoveryCandidates = [];
     state.recoveryError = null;
@@ -181,13 +193,17 @@ describe("dispatcher service lifecycle", () => {
       activation,
     });
     const sent: string[] = [];
-    state.poolConnect?.({
+    const client = {
       query: async (sql: string) => {
         sent.push(sql);
         return { rows: [] };
       },
       on: () => {},
-    });
+    };
+    // The pool awaits onConnect before it hands the connection out, then
+    // emits `connect`, which must not send the SET a second time.
+    await state.poolOptions?.onConnect?.(client);
+    state.poolConnect?.(client);
     expect(sent).toEqual(["SET TIME ZONE 'UTC'"]);
     await service.stop();
   });
