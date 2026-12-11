@@ -7,6 +7,18 @@ dispatch secret; [`src/env-contract.test.ts`](../../src/env-contract.test.ts)
 asserts that, because a name honoured by only one end is a silent failure
 rather than a loud one.
 
+The database server's own `TimeZone` setting does not matter. Every
+connection the World and the dispatcher open, including those of a pool a host
+passes to `createWorld`, runs `SET TIME ZONE 'UTC'` first. The timestamp
+columns are `timestamp without time zone`, and only a UTC session reads back
+what it wrote. In any other session, run timestamps came back shifted by the
+offset, and every durable sleep woke late by that much (east of UTC) or early
+(west of it).
+
+The pools the World and the dispatcher open also log a connection the server
+drops instead of letting it end the process. A pool a host passes in that has
+an `error` listener of its own keeps its own handling.
+
 ## Deployment side (read by the World)
 
 | variable                              | meaning                                                                                                                                            |

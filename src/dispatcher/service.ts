@@ -14,6 +14,7 @@ import { consoleTelemetry, type DispatcherTelemetry } from "./observability.js";
 import { acquireDispatcherOwnership, type DispatcherOwnership } from "./ownership.js";
 import { startDispatcher, type DispatcherRuntime } from "./runner.js";
 import { resolveDispatchRuntimeSecret, resolveSecretWithDevFallback } from "./secrets.js";
+import { prepareWorldPool } from "../pool-setup.js";
 
 /**
  * The whole service as a function, so the CLI is a three-line wrapper and a test
@@ -100,14 +101,16 @@ export async function startDispatcherService(
 
   const activation = options.activation ?? resolveActivation(config, env);
 
-  const pool = new Pool({
-    connectionString: config.worldUrl,
-    max: config.poolSize,
-    application_name: `workflow-dispatcher-${randomUUID().slice(0, 8)}`,
-    // Client-side keepalives, so this process notices a vanished server the
-    // way the server is made to notice a vanished dispatcher (ownership.ts).
-    keepAlive: true,
-  });
+  const pool = prepareWorldPool(
+    new Pool({
+      connectionString: config.worldUrl,
+      max: config.poolSize,
+      application_name: `workflow-dispatcher-${randomUUID().slice(0, 8)}`,
+      // Client-side keepalives, so this process notices a vanished server the
+      // way the server is made to notice a vanished dispatcher (ownership.ts).
+      keepAlive: true,
+    }),
+  );
 
   const emitPhase = (
     phase: DispatcherLifecyclePhase,

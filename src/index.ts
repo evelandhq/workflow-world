@@ -24,6 +24,7 @@ import {
 } from "./storage.js";
 import { createStreamer } from "./streamer.js";
 import { assertValidTenantId } from "./tenant.js";
+import { prepareWorldPool } from "./pool-setup.js";
 
 export type { EvelandWorldConfig } from "./config.js";
 export * from "./dispatch-contract.js";
@@ -132,12 +133,13 @@ export function createWorld(
   const specVersion = worldSpecVersion();
 
   const maxPoolSize = config.maxPoolSize ?? getDefaultMaxPoolSize();
-  const pool =
+  const pool = prepareWorldPool(
     config.pool ||
-    new Pool({
-      connectionString: config.connectionString || resolveConnectionString(process.env),
-      ...(maxPoolSize !== undefined ? { max: maxPoolSize } : {}),
-    });
+      new Pool({
+        connectionString: config.connectionString || resolveConnectionString(process.env),
+        ...(maxPoolSize !== undefined ? { max: maxPoolSize } : {}),
+      }),
+  );
 
   let closed = false;
   const drizzle = createClient(pool);
