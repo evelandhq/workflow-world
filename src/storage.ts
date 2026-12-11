@@ -1712,6 +1712,22 @@ function createUnfencedEventsStorage(
         }
       }
 
+      // A single-orchestrator run's waits are completed only by its
+      // orchestrator, which runs ahead of far-off waits on that assumption: an
+      // out-of-band completion could land below its speculative writes. A
+      // caller wakes the run instead, and the orchestrator completes the wait.
+      // Upstream's rule (world-local 5.6.2), before anything is written.
+      if (
+        data.eventType === "wait_completed" &&
+        params?.inBand !== true &&
+        (currentRun?.specVersion ?? 0) >= SPEC_VERSION_SINGLE_ORCHESTRATOR
+      ) {
+        throw new WorkflowWorldError(
+          "On a single-orchestrator run, wait_completed is written only by the run's orchestrator. Wake the run instead; its orchestrator completes the wait.",
+          { status: 409, code: "wait-completion-in-band-only" },
+        );
+      }
+
       // ============================================================
       // Entity creation/updates based on event type
       // ============================================================

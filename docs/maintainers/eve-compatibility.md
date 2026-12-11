@@ -1,21 +1,21 @@
 # Following Eve
 
 An eve release is almost never a reason to do anything here. What matters is
-whether the `@workflow/*` set it bundles moved. The pins here follow the set eve
-1.0.0 bundles: core 5.5.0, world 5.2.0, world-local 5.3.0, errors 5.1.1 and
-utils 5.1.0. eve bundles that set under `dist/src/compiled/@workflow` rather
-than installing it, and records each version in
-`dist/src/compiled/.vendor-stamp.json`, which is what
-`src/eve-pin-contract.test.ts` and `scripts/eve-pin-drift.mjs` read.
+whether the `@workflow/*` set it bundles moved. The pins here follow the set
+bundled by the eve that Eveland verifies, 1.11.0: core 5.9.0, world 5.4.2,
+world-local 5.6.2 and errors 5.2.2, with utils 5.2.0, which that core requires.
+eve bundles that set under `dist/src/compiled/@workflow` rather than installing
+it, and records each version in `dist/src/compiled/.vendor-stamp.json`, which is
+what `src/eve-pin-contract.test.ts` and `scripts/eve-pin-drift.mjs` read.
 `e2e-tests/eve-versions.mts` is the table of record. Exact patches matter:
 Workflow pins can move within an eve line, so a line is not a set.
 
-The real-eve e2e runs more than the pinned set. It also runs eve 1.1.0 (core
-5.6.1, world 5.2.2, world-local 5.4.1, errors 5.1.3) and eve 1.3.0 (core 5.7.0,
-world 5.3.0, world-local 5.5.0, errors 5.1.4), so a newer bundled runtime is
-proven to drive this World while the pins stay on 1.0.0's set. eve 1.2.0
-bundles the same set as 1.3.0, so it is documented and disabled. A new eve
-release earns an enabled entry only when its stamp lists a set not yet covered.
+One World version runs inside every eve Eveland hosts, from 1.0.0 up. So the
+real-eve e2e also runs one release of each older set: eve 1.0.0 (core 5.5.0,
+world 5.2.0), 1.1.0 (core 5.6.1), 1.3.0 (core 5.7.0) and 1.7.0 (core 5.8.0).
+That proves those bundled runtimes still drive a World built on the newer set.
+A new eve release earns an enabled entry only when its stamp lists a set not
+yet covered.
 
 ## What this World declares
 
@@ -32,8 +32,12 @@ Its capabilities, each of which fails closed when a World leaves it unset:
 
 - `inBandFence`, which spec 9 runs require: a per-run in-band position count, a
   `snapshot` on `events.list`, and refusal of a stale in-band write with
-  `InBandSupersededError` (`docs/design.md`, In-band writer fence).
-  `src/storage.in-band-fence.test.ts` runs upstream's own conformance module.
+  `InBandSupersededError` (`docs/design.md`, In-band writer fence). A
+  `wait_completed` that is not in-band is refused with 409
+  `wait-completion-in-band-only`: core 5.9 runs ahead of a far-off wait on the
+  assumption that only the orchestrator completes it, so a caller wakes the run
+  instead. `src/storage.in-band-fence.test.ts` runs upstream's own conformance
+  module.
 - `maxConcurrency`: a run's orchestrator deliveries take the run's gate in the
   dispatcher and are delivered one at a time, wakes coalescing into the
   delivery in flight, while its step messages keep full parallelism

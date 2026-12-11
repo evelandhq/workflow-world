@@ -70,11 +70,10 @@ function message(overrides: Partial<MessageData> = {}): MessageData {
 
 function activationClient(outcome: ActivationOutcome, endpointPort = 1): ActivationClient {
   return {
-    activate: vi.fn(
-      async (): Promise<ActivationOutcome> =>
-        outcome.type === "activated"
-          ? { type: "activated", activation: { leaseId: "lease_1", endpointPort } }
-          : outcome,
+    activate: vi.fn(async (): Promise<ActivationOutcome> =>
+      outcome.type === "activated"
+        ? { type: "activated", activation: { leaseId: "lease_1", endpointPort } }
+        : outcome,
     ),
     renew: vi.fn(async () => true),
     release: vi.fn(async () => {}),

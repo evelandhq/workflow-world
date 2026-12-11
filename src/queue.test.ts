@@ -29,9 +29,7 @@ const SECRET = "s3cret";
 const createdQueues: Array<ReturnType<typeof createQueue>> = [];
 
 vi.mock("graphile-worker", () => ({
-  Logger: class Logger {
-    constructor(_: unknown) {}
-  },
+  Logger: class Logger {},
   makeWorkerUtils: vi.fn(),
 }));
 
