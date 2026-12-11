@@ -74,6 +74,10 @@ An embedding host reads the grants in flight from
 `service.runtime.liveFeedGrants.snapshot()`. To drain an
 executor without waiting out lingers, call `stopLiveEventFeeds()` (root export)
 in it; see [executors that are always running](#executors-that-are-always-running).
+An executor that receives SIGTERM stops its live feeds itself, so a
+host whose graceful close waits for in-flight requests, as eve's does, is not
+held up by a delivery's linger. The World's listener leaves exiting to the
+host's own SIGTERM handler; in a process with none, it exits as before.
 
 ## Per-run serialization and claim cost
 

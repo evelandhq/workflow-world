@@ -9,7 +9,9 @@ import {
   DEFAULT_MAX_LIVE_EVENT_FEEDS,
   liveEventFeeds,
   stopLiveEventFeeds,
+  stopLiveEventFeedsOnSigterm,
 } from "./run-events.js";
+import { EventEmitter } from "node:events";
 
 /**
  * The live event feed's own rules, against a listener and a log held in
@@ -403,5 +405,75 @@ describe("live event feed", () => {
         Symbol.for("@evelandhq/workflow-world.live-event-feeds")
       ];
     }
+  });
+
+  describe("on SIGTERM", () => {
+    /** A process stand-in: its own signal listeners, and a kill that records. */
+    function fakeProcess() {
+      const emitter = new EventEmitter();
+      const kills: Array<[number, string]> = [];
+      return {
+        target: Object.assign(emitter, {
+          pid: 4242,
+          kill: (pid: number, signal: string) => {
+            kills.push([pid, signal]);
+            return true;
+          },
+        }),
+        kills,
+      };
+    }
+
+    afterEach(() => {
+      delete (globalThis as Record<symbol, unknown>)[
+        Symbol.for("@evelandhq/workflow-world.live-event-feeds")
+      ];
+    });
+
+    test("ends every live feed, so a lingering delivery returns while the host drains", async () => {
+      const log = fakeLog();
+      const lingering = subscribeIn(newFeed(fakeListener().listener), log.read);
+      open.push(lingering);
+      await settle();
+      const { target } = fakeProcess();
+      // The host's own handler: eve's graceful close waits for in-flight
+      // requests, the lingering delivery among them.
+      target.on("SIGTERM", () => {});
+      stopLiveEventFeedsOnSigterm(target);
+
+      target.emit("SIGTERM");
+
+      expect(lingering.errors).toHaveLength(1);
+      expect(liveEventFeeds()).toBe(0);
+    });
+
+    test("leaves exiting to a host that handles SIGTERM itself", () => {
+      const { target, kills } = fakeProcess();
+      target.on("SIGTERM", () => {});
+      stopLiveEventFeedsOnSigterm(target);
+
+      target.emit("SIGTERM");
+
+      expect(kills).toEqual([]);
+    });
+
+    test("still terminates a process with no SIGTERM handler of its own", () => {
+      const { target, kills } = fakeProcess();
+      stopLiveEventFeedsOnSigterm(target);
+
+      target.emit("SIGTERM");
+
+      // Its handler gone, the signal takes Node's default action: exit.
+      expect(target.listenerCount("SIGTERM")).toBe(0);
+      expect(kills).toEqual([[4242, "SIGTERM"]]);
+    });
+
+    test("listens once however many Worlds the process creates", () => {
+      const { target } = fakeProcess();
+      stopLiveEventFeedsOnSigterm(target);
+      stopLiveEventFeedsOnSigterm(target);
+
+      expect(target.listenerCount("SIGTERM")).toBe(1);
+    });
   });
 });

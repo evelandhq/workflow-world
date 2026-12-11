@@ -14,6 +14,7 @@ import {
   createRunEventsFeed,
   DEFAULT_MAX_LIVE_EVENT_FEEDS,
   type RunEventsFeed,
+  stopLiveEventFeedsOnSigterm,
 } from "./run-events.js";
 import {
   worldSpecVersion,
@@ -140,6 +141,8 @@ export function createWorld(
         ...(maxPoolSize !== undefined ? { max: maxPoolSize } : {}),
       }),
   );
+
+  stopLiveEventFeedsOnSigterm();
 
   let closed = false;
   const drizzle = createClient(pool);

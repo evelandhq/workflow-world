@@ -203,6 +203,40 @@ export function stopLiveEventFeeds(): void {
   }
 }
 
+/** The part of `process` the SIGTERM drain uses. */
+export type SignalTarget = {
+  readonly pid: number;
+  once(event: "SIGTERM", listener: () => void): unknown;
+  listenerCount(event: "SIGTERM"): number;
+  kill(pid: number, signal: "SIGTERM"): unknown;
+};
+
+const SIGTERM_KEY = Symbol.for("@evelandhq/workflow-world.stop-feeds-on-sigterm");
+
+/**
+ * Stops the live event feeds when the process receives SIGTERM, once per
+ * process however many Worlds it creates.
+ *
+ * A host's graceful close waits for its in-flight requests, and a delivery
+ * lingering on a live feed is one of them until the linger runs out: eve's
+ * closes only after every request has returned, so a stopping Agent would
+ * otherwise sit out the linger and be killed. Ending the feeds at the signal
+ * lets those deliveries acknowledge at once. The listener never decides
+ * whether the process exits: a host with its own SIGTERM handler keeps that
+ * decision, and a process with none is sent the signal again, which then
+ * takes Node's default action.
+ */
+export function stopLiveEventFeedsOnSigterm(target: SignalTarget = process): void {
+  const holder = globalThis as Record<symbol, unknown>;
+  const installed = (holder[SIGTERM_KEY] ??= new WeakSet<SignalTarget>()) as WeakSet<SignalTarget>;
+  if (installed.has(target)) return;
+  installed.add(target);
+  target.once("SIGTERM", () => {
+    stopLiveEventFeeds();
+    if (target.listenerCount("SIGTERM") === 0) target.kill(target.pid, "SIGTERM");
+  });
+}
+
 /** Live event feed subscriptions open in this process. */
 export function liveEventFeeds(): number {
   return registry().live;
