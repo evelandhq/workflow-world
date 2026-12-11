@@ -342,7 +342,7 @@ plain `hook_received` and of a force-claim:
 3. A `hook_received` already in the run with this `resumeId`: returned when its
    hook, digest and token match, even after the hook was disposed or the run
    finished; otherwise 422 (`Hook resume identity reused with different
-contents`).
+   contents`).
 4. Otherwise as the plain write: a terminal run is `RunExpiredError`; the hook
    is locked, and one that is gone, belongs to another run or holds another
    token is `HookNotFoundError` (`HookForceClaimedError` after a takeover).
@@ -379,7 +379,11 @@ contains slot-numbered events. The reader then reads the snapshot and page
 again, in that order: attaching a newer count to the old page could hide an
 in-band event the orchestrator has not consumed.
 
-Two smaller spec 9 rules ride with it. An inline step's creation is its first
+Three smaller spec 9 rules ride with it. Only the orchestrator completes a
+wait: a `wait_completed` that is not in-band is refused with 409
+`wait-completion-in-band-only` before anything is written, because the runtime
+runs ahead of a far-off wait and an out-of-band completion could land below its
+speculative writes. A caller wakes the run instead. An inline step's creation is its first
 `step_started`, which keeps its input, and no synthetic `step_created` is
 written for it: that would take a second position the orchestrator never
 counted. And an in-band write is stored at the `occurredAt` it was sent with,

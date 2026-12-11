@@ -57,12 +57,12 @@ release. An unknown or disabled value fails instead of silently running nothing.
 
 Each enabled eve version costs an `npm install` plus a full `eve build`, so
 `eve-versions.mts` enables them deliberately rather than all at once. This
-package pins the `@workflow/*` set eve 1.0.0 bundles, the Workflow 5.5 runtime
-(core 5.5.0, world 5.2.0, world-local 5.3.0). The matrix also runs eve 1.1.0
-(core 5.6.1, world 5.2.2, world-local 5.4.1) and eve 1.3.0 (core 5.7.0,
-world 5.3.0, world-local 5.5.0) to prove newer bundled runtimes drive this
-World; eve 1.2.0 bundles 1.3.0's set and stays documented but disabled, so
-`EVE_VERSION=1.2.0` fails. A minor does not reliably identify a `@workflow/*`
+package pins the `@workflow/*` set eve 1.11.0 bundles, the Workflow 5.9 runtime
+(core 5.9.0, world 5.4.2, world-local 5.6.2). The matrix also runs one release
+of each older set Eveland still hosts: eve 1.0.0 (core 5.5.0, world 5.2.0,
+world-local 5.3.0), 1.1.0 (core 5.6.1), 1.3.0 (core 5.7.0) and 1.7.0 (core
+5.8.0), down to the floor of its window. The other releases of a set stay
+documented but disabled, so `EVE_VERSION=1.2.0` fails. A minor does not reliably identify a `@workflow/*`
 set, so the entries name exact patches; `eve-versions.mts` records why each one earns
 its install. eve moves a session to a fresh run by force-claiming its hook
 tokens (`capabilities.hookForceClaim`), which `session-handoff.test.mts` drives

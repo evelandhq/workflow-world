@@ -71,18 +71,22 @@ describe.skipIf(!testUrl)("stream readers", () => {
     const live = new Set<unknown>();
     const on = EventEmitter.prototype.on;
     const off = EventEmitter.prototype.off;
-    vi.spyOn(EventEmitter.prototype, "on").mockImplementation(
-      function (this: EventEmitter, name, fn) {
-        if (typeof name === "string" && name.startsWith("strm:")) live.add(fn);
-        return on.call(this, name, fn);
-      },
-    );
-    vi.spyOn(EventEmitter.prototype, "off").mockImplementation(
-      function (this: EventEmitter, name, fn) {
-        live.delete(fn);
-        return off.call(this, name, fn);
-      },
-    );
+    vi.spyOn(EventEmitter.prototype, "on").mockImplementation(function (
+      this: EventEmitter,
+      name,
+      fn,
+    ) {
+      if (typeof name === "string" && name.startsWith("strm:")) live.add(fn);
+      return on.call(this, name, fn);
+    });
+    vi.spyOn(EventEmitter.prototype, "off").mockImplementation(function (
+      this: EventEmitter,
+      name,
+      fn,
+    ) {
+      live.delete(fn);
+      return off.call(this, name, fn);
+    });
     return () => live.size;
   }
 

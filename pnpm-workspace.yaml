@@ -9,9 +9,9 @@ allowBuilds:
   esbuild: true
   fsevents: true
 
-# eve 1.0.0 is younger than pnpm's default minimum release age. The
+# eve 1.11.0 is younger than pnpm's default minimum release age. The
 # `@workflow/*` set it bundles (src/eve-pin-contract.test.ts) is older and
 # needs no exception. pnpm applies only the FIRST entry whose name matches a
 # package, so a package needed at two versions takes one `a || b` entry.
 minimumReleaseAgeExclude:
-  - eve@1.0.0
+  - eve@1.11.0
