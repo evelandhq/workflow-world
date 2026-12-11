@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.0](https://github.com/evelandhq/workflow-world/compare/workflow-world-v2.0.0...workflow-world-v2.1.0) (2026-12-11)
+
+
+### Features
+
+* follow the Workflow 5.9 runtime eve 1.11 bundles ([#160](https://github.com/evelandhq/workflow-world/issues/160)) ([ade2649](https://github.com/evelandhq/workflow-world/commit/ade2649f704b8334cb1fce86c797df009ef7e530))
+
 ## [2.0.0](https://github.com/evelandhq/workflow-world/compare/workflow-world-v1.2.0...workflow-world-v2.0.0) (2026-11-17)
 
 
