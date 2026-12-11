@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.3](https://github.com/evelandhq/workflow-world/compare/workflow-world-v2.1.2...workflow-world-v2.1.3) (2026-12-11)
+
+
+### Fixes
+
+* stop the live event feeds when the process receives SIGTERM ([#166](https://github.com/evelandhq/workflow-world/issues/166)) ([e032f65](https://github.com/evelandhq/workflow-world/commit/e032f65df1bc0e1229b1f81f9d53dbf10b56cb78))
+
 ## [2.1.2](https://github.com/evelandhq/workflow-world/compare/workflow-world-v2.1.1...workflow-world-v2.1.2) (2026-12-11)
 
 
