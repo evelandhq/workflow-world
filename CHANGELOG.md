@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.1](https://github.com/evelandhq/workflow-world/compare/workflow-world-v2.1.0...workflow-world-v2.1.1) (2026-12-11)
+
+
+### Fixes
+
+* run every World connection in UTC and handle dropped connections ([#162](https://github.com/evelandhq/workflow-world/issues/162)) ([8f08527](https://github.com/evelandhq/workflow-world/commit/8f0852743f494bd9870fe982eff3d576f70ee967))
+
 ## [2.1.0](https://github.com/evelandhq/workflow-world/compare/workflow-world-v2.0.0...workflow-world-v2.1.0) (2026-12-11)
 
 
