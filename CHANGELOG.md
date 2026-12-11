@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.2](https://github.com/evelandhq/workflow-world/compare/workflow-world-v2.1.1...workflow-world-v2.1.2) (2026-12-11)
+
+
+### Fixes
+
+* set a World connection's time zone before the pool hands it out ([#164](https://github.com/evelandhq/workflow-world/issues/164)) ([1f071f3](https://github.com/evelandhq/workflow-world/commit/1f071f36252ca755f8430832eb31426c12bf7e46))
+
 ## [2.1.1](https://github.com/evelandhq/workflow-world/compare/workflow-world-v2.1.0...workflow-world-v2.1.1) (2026-12-11)
 
 
