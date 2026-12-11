@@ -732,6 +732,15 @@ reach zero, and only then sends the signal. Both are process-wide and live on
 `globalThis`, because the runtime loads the World from its package name while
 the host route that reports the number is usually bundled separately.
 
+A host that only sends the signal still is not held up by lingers: each World
+stops the live feeds when its process receives SIGTERM. eve closes its server
+on SIGTERM and runs the World's `close()` only once every request has returned,
+so a lingering delivery would otherwise hold the close until its linger ran out
+or the process was killed. The listener is registered once per process, and it
+never decides whether the process exits: with the host's own SIGTERM handler
+present it leaves that to it, and alone it sends the signal again, which then
+takes Node's default action.
+
 Note what the lease does **not** cover. A _sleeping_ run holds no lease and no
 connection, by design — that is the whole point of moving the claimant out. Such
 a run needs a separate retention reason on the platform side; the lease protects
