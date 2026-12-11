@@ -12,6 +12,10 @@ const state = vi.hoisted(() => ({
   runtimeStopError: null as Error | null,
   /** The 'error' listener the ownership client registered, so a test can end its session. */
   ownershipClientError: null as ((error: Error) => void) | null,
+  /** The pool's 'connect' listener, run on every new connection. */
+  poolConnect: null as
+    | ((client: { query(sql: string): Promise<unknown>; on(event: string): unknown }) => void)
+    | null,
 }));
 
 const workerUtils = vi.hoisted(() => ({
@@ -54,6 +58,21 @@ vi.mock("pg", () => ({
         once: () => {},
         removeListener: () => {},
       };
+    }
+
+    on(
+      event: string,
+      listener: (client: {
+        query(sql: string): Promise<unknown>;
+        on(event: string): unknown;
+      }) => void,
+    ) {
+      if (event === "connect") state.poolConnect = listener;
+      return this;
+    }
+
+    listenerCount() {
+      return 0;
     }
 
     async end() {
@@ -122,6 +141,7 @@ describe("dispatcher service lifecycle", () => {
     state.connectError = null;
     state.lockAcquired = true;
     state.ownershipClientError = null;
+    state.poolConnect = null;
     state.ownershipError = null;
     state.recoveryCandidates = [];
     state.recoveryError = null;
@@ -148,6 +168,27 @@ describe("dispatcher service lifecycle", () => {
       "worker:start",
     ]);
 
+    await service.stop();
+  });
+
+  it("runs every connection of its pool in UTC", async () => {
+    const service = await startDispatcherService({
+      env: {
+        NODE_ENV: "development",
+        WORKFLOW_WORLD_URL: "postgres://workflow.test/world",
+        WORKFLOW_DISPATCHER_ACTIVATION_API_URL: "http://activation.test",
+      },
+      activation,
+    });
+    const sent: string[] = [];
+    state.poolConnect?.({
+      query: async (sql: string) => {
+        sent.push(sql);
+        return { rows: [] };
+      },
+      on: () => {},
+    });
+    expect(sent).toEqual(["SET TIME ZONE 'UTC'"]);
     await service.stop();
   });
 

@@ -2,6 +2,7 @@ import { makeWorkerUtils } from "graphile-worker";
 import { Pool } from "pg";
 import { resolveConnectionString } from "./config.js";
 import { runMigrations } from "./migrate.js";
+import { prepareWorldPool } from "./pool-setup.js";
 
 function redact(connectionString: string): string {
   return connectionString.replace(/^(\w+:\/\/)([^@]+)@/, "$1[redacted]@");
@@ -12,7 +13,7 @@ export async function setupDatabase(env: NodeJS.ProcessEnv = process.env): Promi
   console.log("🔧 Setting up the Eveland workflow world…");
   console.log(`📍 Connection: ${redact(connectionString)}`);
 
-  const pool = new Pool({ connectionString, max: 1 });
+  const pool = prepareWorldPool(new Pool({ connectionString, max: 1 }));
   try {
     const applied = await runMigrations(pool, { log: (message) => console.log(`   ${message}`) });
     console.log(
