@@ -60,6 +60,65 @@ describe.skipIf(!testUrl)("deadline-driven retention", () => {
     }
   });
 
+  test("batches span runs and take the earliest deadlines first", async () => {
+    await insertRun("batch-oldest", "scheduled", "completed", "50 minutes");
+    await insertRun("batch-middle", "scheduled", "completed", "40 minutes");
+    await insertRun("batch-newest", "scheduled", "completed", "30 minutes");
+    for (const runId of ["batch-oldest", "batch-middle", "batch-newest"]) {
+      await insertChunk(runId, false);
+      await insertChunk(runId, true);
+    }
+
+    await expect(pruneExpiredStreamChunks(pool, { batchSize: 2, maxBatches: 1 })).resolves.toEqual({
+      deletedRows: 2,
+      batches: 1,
+      hitBatchLimit: true,
+      lockAcquired: true,
+    });
+    expect(await chunkKinds("batch-oldest")).toEqual([true]);
+    expect(await chunkKinds("batch-middle")).toEqual([true]);
+    expect(await chunkKinds("batch-newest")).toEqual([false, true]);
+
+    await expect(pruneExpiredStreamChunks(pool, { batchSize: 2, maxBatches: 1 })).resolves.toEqual({
+      deletedRows: 1,
+      batches: 1,
+      hitBatchLimit: false,
+      lockAcquired: true,
+    });
+    expect(await chunkKinds("batch-newest")).toEqual([true]);
+  });
+
+  test("one invocation resumes each batch where the previous one stopped", async () => {
+    const chunkCounts = { "resume-a": 3, "resume-b": 1, "resume-c": 2 };
+    for (const [runId, count] of Object.entries(chunkCounts)) {
+      await insertRun(runId, "scheduled", "completed", "50 minutes");
+      for (let index = 1; index <= count; index += 1) await insertChunk(runId, false, index);
+      await insertChunk(runId, true);
+    }
+    // One deadline for all three, down to the microsecond, so each batch has to
+    // resume on the run id and a cursor that lost precision would skip runs.
+    await pool.query(
+      `update workflow.workflow_runs
+          set expire_after = date_trunc('second', now()) - interval '10 minutes'
+                             + interval '123456 microseconds'
+        where tenant_id = $1 and id like 'resume-%'`,
+      [TENANT],
+    );
+
+    // Batches of two: a, a | a, b | c, c | nothing left.
+    await expect(pruneExpiredStreamChunks(pool, { batchSize: 2, maxBatches: 10 })).resolves.toEqual(
+      {
+        deletedRows: 6,
+        batches: 4,
+        hitBatchLimit: false,
+        lockAcquired: true,
+      },
+    );
+    for (const runId of Object.keys(chunkCounts)) {
+      expect(await chunkKinds(runId)).toEqual([true]);
+    }
+  });
+
   test("an active descendant protects its terminal lineage", async () => {
     await insertRun("active-root", "scheduled", "completed", "2 days");
     await insertRun("active-child", "scheduled", "running", "2 days", "active-root");
@@ -214,14 +273,14 @@ describe.skipIf(!testUrl)("deadline-driven retention", () => {
     );
   }
 
-  async function insertChunk(runId: string, eof: boolean) {
+  async function insertChunk(runId: string, eof: boolean, index = 0) {
     await pool.query(
       `insert into workflow.workflow_stream_chunks
          (tenant_id, id, stream_id, run_id, data, eof)
        values ($1, $2, $3, $4, $5, $6)`,
       [
         TENANT,
-        `chnk_${runId}_${eof ? "eof" : "data"}`,
+        `chnk_${runId}_${eof ? "eof" : "data"}${index > 0 ? `_${String(index)}` : ""}`,
         `stream_${runId}`,
         runId,
         Buffer.from(runId),

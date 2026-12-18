@@ -37,6 +37,119 @@ export type SetWorkflowRunRetentionClassOptions = {
   retentionClass: RunRetentionClass;
 };
 
+// Both stream sweeps start from the eligible runs, walked in deadline order
+// through a `workflow_runs` index, and look up each run's chunks through
+// `(tenant_id, run_id)`. Almost every chunk is non-EOF, so `eof = false` cannot
+// narrow a scan of the chunks table, and a plain join lets the planner hash-join
+// the whole tenant partition on every pass. The `limit` inside the lateral
+// subquery is deliberate: it keeps Postgres from flattening the subquery back
+// into that join, so a per-run index lookup is the only plan it can choose.
+//
+// Parameters: $1 batch size; $2, $3, $4 the run cursor (deadline, tenant, run)
+// a batch resumes from; $5, for the terminal sweep, the retention window in
+// milliseconds. The cursor is inclusive because a batch can stop partway
+// through a run's chunks.
+
+/** Victims of `pruneTerminalStreamChunks`, keyed for `workflow_runs_terminal_retention_index`. */
+export const TERMINAL_STREAM_VICTIMS = `
+  select chunks.tableoid, chunks.ctid,
+         coalesce(runs.completed_at, runs.updated_at) as run_deadline,
+         runs.tenant_id as run_tenant_id,
+         runs.id as run_id
+    from workflow.workflow_runs as runs
+   cross join lateral (
+     select candidate.tableoid, candidate.ctid
+       from workflow.workflow_stream_chunks as candidate
+      where candidate.tenant_id = runs.tenant_id
+        and candidate.run_id = runs.id
+        and candidate.eof = false
+      limit $1
+   ) as chunks
+   where runs.status in ('completed', 'failed', 'cancelled')
+     and coalesce(runs.completed_at, runs.updated_at)
+           < now() - ($5::bigint * interval '1 millisecond')
+     and (coalesce(runs.completed_at, runs.updated_at), runs.tenant_id, runs.id)
+           >= ($2::timestamp, $3::varchar, $4::varchar)
+     and not exists (
+       select 1
+         from workflow.workflow_runs as lineage
+        where lineage.tenant_id = runs.tenant_id
+          and lineage.retention_root_run_id = runs.retention_root_run_id
+          and (
+            lineage.status not in ('completed', 'failed', 'cancelled')
+            or lineage.retention_class = 'persistent'
+            or coalesce(lineage.completed_at, lineage.updated_at)
+                 >= now() - ($5::bigint * interval '1 millisecond')
+          )
+     )
+     and not exists (
+       select 1
+         from workflow.workflow_hooks as capabilities
+         join workflow.workflow_runs as owners
+           on owners.tenant_id = capabilities.tenant_id
+          and owners.id = capabilities.run_id
+        where owners.tenant_id = runs.tenant_id
+          and owners.retention_root_run_id = runs.retention_root_run_id
+          and capabilities.token_retention_until > now()
+     )
+   order by coalesce(runs.completed_at, runs.updated_at), runs.tenant_id, runs.id
+   limit $1`;
+
+/** Victims of `pruneExpiredStreamChunks`, keyed for `workflow_runs_expire_after_index`. */
+export const EXPIRED_STREAM_VICTIMS = `
+  select chunks.tableoid, chunks.ctid,
+         runs.expire_after as run_deadline,
+         runs.tenant_id as run_tenant_id,
+         runs.id as run_id
+    from workflow.workflow_runs as runs
+   cross join lateral (
+     select candidate.tableoid, candidate.ctid
+       from workflow.workflow_stream_chunks as candidate
+      where candidate.tenant_id = runs.tenant_id
+        and candidate.run_id = runs.id
+        and candidate.eof = false
+      limit $1
+   ) as chunks
+   where runs.status in ('completed', 'failed', 'cancelled')
+     and runs.expire_after is not null
+     and runs.expire_after <= now()
+     and (runs.expire_after, runs.tenant_id, runs.id)
+           >= ($2::timestamp, $3::varchar, $4::varchar)
+     and not exists (
+       select 1
+         from workflow.workflow_runs as lineage
+        where lineage.tenant_id = runs.tenant_id
+          and lineage.retention_root_run_id = runs.retention_root_run_id
+          and (
+            lineage.status not in ('completed', 'failed', 'cancelled')
+            or lineage.retention_class = 'persistent'
+            or lineage.expire_after is null
+            or lineage.expire_after > now()
+          )
+     )
+     and not exists (
+       select 1
+         from workflow.workflow_hooks as capabilities
+         join workflow.workflow_runs as owners
+           on owners.tenant_id = capabilities.tenant_id
+          and owners.id = capabilities.run_id
+        where owners.tenant_id = runs.tenant_id
+          and owners.retention_root_run_id = runs.retention_root_run_id
+          and capabilities.token_retention_until > now()
+     )
+   order by runs.expire_after, runs.tenant_id, runs.id
+   limit $1`;
+
+/**
+ * Where the next batch resumes: the last run a batch reached. Without it every
+ * batch would walk again from the earliest deadline, past runs already swept.
+ * The deadline stays Postgres text so no precision is lost on the way through.
+ */
+type RunCursor = [deadline: string, tenantId: string, runId: string];
+
+/** Sorts before every run: no deadline is earlier, no varchar is shorter. */
+const FIRST_RUN_CURSOR: RunCursor = ["-infinity", "", ""];
+
 /**
  * Irreversibly expires stream replay data for old terminal runs. The caller
  * owns scheduling and policy; this function only bounds and serializes one
@@ -49,99 +162,7 @@ export async function pruneTerminalStreamChunks(
   assertNonNegativeInteger(options.retentionMs, "retentionMs");
   assertPositiveInteger(options.batchSize, "batchSize");
   assertPositiveInteger(options.maxBatches, "maxBatches");
-
-  const client = await pool.connect();
-  let lockAcquired = false;
-  try {
-    const lockResult = await client.query<{ locked: boolean }>(
-      "select pg_try_advisory_lock($1) as locked",
-      [STREAM_RETENTION_LOCK_KEY],
-    );
-    lockAcquired = lockResult.rows[0]?.locked === true;
-    if (!lockAcquired) {
-      return {
-        deletedRows: 0,
-        batches: 0,
-        hitBatchLimit: false,
-        lockAcquired: false,
-      };
-    }
-
-    let deletedRows = 0;
-    for (let batches = 1; batches <= options.maxBatches; batches += 1) {
-      const result = await client.query(
-        `with victims as (
-           select chunks.tableoid, chunks.ctid
-             from workflow.workflow_stream_chunks as chunks
-             join workflow.workflow_runs as runs
-               on runs.tenant_id = chunks.tenant_id
-              and runs.id = chunks.run_id
-            where chunks.eof = false
-              and runs.status in ('completed', 'failed', 'cancelled')
-              and coalesce(runs.completed_at, runs.updated_at)
-                    < now() - ($1::bigint * interval '1 millisecond')
-              and not exists (
-                select 1
-                  from workflow.workflow_runs as lineage
-                 where lineage.tenant_id = runs.tenant_id
-                   and lineage.retention_root_run_id = runs.retention_root_run_id
-                   and (
-                     lineage.status not in ('completed', 'failed', 'cancelled')
-                     or lineage.retention_class = 'persistent'
-                     or coalesce(lineage.completed_at, lineage.updated_at)
-                          >= now() - ($1::bigint * interval '1 millisecond')
-                   )
-              )
-              and not exists (
-                select 1
-                  from workflow.workflow_hooks as capabilities
-                  join workflow.workflow_runs as owners
-                    on owners.tenant_id = capabilities.tenant_id
-                   and owners.id = capabilities.run_id
-                 where owners.tenant_id = runs.tenant_id
-                   and owners.retention_root_run_id = runs.retention_root_run_id
-                   and capabilities.token_retention_until > now()
-              )
-            order by coalesce(runs.completed_at, runs.updated_at),
-                     chunks.tenant_id,
-                     chunks.stream_id,
-                     chunks.id
-            limit $2
-         )
-         delete from workflow.workflow_stream_chunks as chunks
-          using victims
-          where chunks.tableoid = victims.tableoid
-            and chunks.ctid = victims.ctid
-         returning 1`,
-        [options.retentionMs, options.batchSize],
-      );
-      const batchDeletedRows = result.rows.length;
-      deletedRows += batchDeletedRows;
-
-      if (batchDeletedRows < options.batchSize) {
-        return {
-          deletedRows,
-          batches,
-          hitBatchLimit: false,
-          lockAcquired: true,
-        };
-      }
-    }
-
-    return {
-      deletedRows,
-      batches: options.maxBatches,
-      hitBatchLimit: true,
-      lockAcquired: true,
-    };
-  } finally {
-    if (lockAcquired) {
-      await client
-        .query("select pg_advisory_unlock($1)", [STREAM_RETENTION_LOCK_KEY])
-        .catch(() => {});
-    }
-    client.release();
-  }
+  return sweepStreamChunks(pool, TERMINAL_STREAM_VICTIMS, options, [options.retentionMs]);
 }
 
 /** Delete non-EOF stream rows whose per-run `expire_after` has elapsed. */
@@ -151,7 +172,15 @@ export async function pruneExpiredStreamChunks(
 ): Promise<StreamRetentionResult> {
   assertPositiveInteger(options.batchSize, "batchSize");
   assertPositiveInteger(options.maxBatches, "maxBatches");
+  return sweepStreamChunks(pool, EXPIRED_STREAM_VICTIMS, options, []);
+}
 
+async function sweepStreamChunks(
+  pool: Pool,
+  victims: string,
+  options: DeadlineRetentionOptions,
+  extraParams: unknown[],
+): Promise<StreamRetentionResult> {
   const client = await pool.connect();
   let lockAcquired = false;
   try {
@@ -163,55 +192,39 @@ export async function pruneExpiredStreamChunks(
     if (!lockAcquired) return emptyStreamResult(false);
 
     let deletedRows = 0;
+    let cursor = FIRST_RUN_CURSOR;
     for (let batches = 1; batches <= options.maxBatches; batches += 1) {
-      const result = await client.query(
-        `with victims as (
-           select chunks.tableoid, chunks.ctid
-             from workflow.workflow_stream_chunks as chunks
-             join workflow.workflow_runs as runs
-               on runs.tenant_id = chunks.tenant_id
-              and runs.id = chunks.run_id
-            where chunks.eof = false
-              and runs.status in ('completed', 'failed', 'cancelled')
-              and runs.expire_after is not null
-              and runs.expire_after <= now()
-              and not exists (
-                select 1
-                  from workflow.workflow_runs as lineage
-                 where lineage.tenant_id = runs.tenant_id
-                   and lineage.retention_root_run_id = runs.retention_root_run_id
-                   and (
-                     lineage.status not in ('completed', 'failed', 'cancelled')
-                     or lineage.retention_class = 'persistent'
-                     or lineage.expire_after is null
-                     or lineage.expire_after > now()
-                   )
-              )
-              and not exists (
-                select 1
-                  from workflow.workflow_hooks as capabilities
-                  join workflow.workflow_runs as owners
-                    on owners.tenant_id = capabilities.tenant_id
-                   and owners.id = capabilities.run_id
-                 where owners.tenant_id = runs.tenant_id
-                   and owners.retention_root_run_id = runs.retention_root_run_id
-                   and capabilities.token_retention_until > now()
-              )
-            order by runs.expire_after,
-                     chunks.tenant_id,
-                     chunks.stream_id,
-                     chunks.id
-            limit $1
+      const result = await client.query<{
+        deleted_rows: number;
+        run_deadline: string | null;
+        run_tenant_id: string | null;
+        run_id: string | null;
+      }>(
+        `with victims as (${victims}),
+         deleted as (
+           delete from workflow.workflow_stream_chunks as chunks
+            using victims
+            where chunks.tableoid = victims.tableoid
+              and chunks.ctid = victims.ctid
+           returning victims.run_deadline, victims.run_tenant_id, victims.run_id
          )
-         delete from workflow.workflow_stream_chunks as chunks
-          using victims
-          where chunks.tableoid = victims.tableoid
-            and chunks.ctid = victims.ctid
-         returning 1`,
-        [options.batchSize],
+         select (select count(*) from deleted)::int as deleted_rows,
+                last.run_deadline::text as run_deadline,
+                last.run_tenant_id,
+                last.run_id
+           from (select 1) as one
+           left join lateral (
+             select run_deadline, run_tenant_id, run_id
+               from deleted
+              order by run_deadline desc, run_tenant_id desc, run_id desc
+              limit 1
+           ) as last on true`,
+        [options.batchSize, ...cursor, ...extraParams],
       );
-      const batchDeletedRows = result.rows.length;
+      const row = result.rows[0];
+      const batchDeletedRows = row?.deleted_rows ?? 0;
       deletedRows += batchDeletedRows;
+
       if (batchDeletedRows < options.batchSize) {
         return {
           deletedRows,
@@ -220,6 +233,8 @@ export async function pruneExpiredStreamChunks(
           lockAcquired: true,
         };
       }
+      // A full batch always deleted something, so it reached a run.
+      cursor = [row!.run_deadline!, row!.run_tenant_id!, row!.run_id!];
     }
 
     return {
