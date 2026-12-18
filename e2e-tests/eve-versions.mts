@@ -5,20 +5,20 @@
  *
  * eve bundles the Workflow runtime rather than installing it, and records the
  * set in `dist/src/compiled/.vendor-stamp.json`. The pins here follow the set
- * of the eve Eveland verifies, 1.11.0 (the Workflow 5.9 runtime). The older
+ * of the eve Eveland verifies, 1.20.0 (the Workflow 5.12 runtime). The older
  * entries prove every earlier set Eveland still hosts drives this World, down
  * to 1.0.0, the floor of its window:
  *
- * | package                 | 1.0.0 | 1.1.0 | 1.2.0–1.4.0 | 1.5.0–1.7.0 | 1.8.0–1.11.0 |
- * | ----------------------- | ----- | ----- | ----------- | ----------- | ------------ |
- * | `@workflow/core`        | 5.5.0 | 5.6.1 | 5.7.0       | 5.8.0       | 5.9.0        |
- * | `@workflow/world`       | 5.2.0 | 5.2.2 | 5.3.0       | 5.4.0       | 5.4.2        |
- * | `@workflow/world-local` | 5.3.0 | 5.4.1 | 5.5.0       | 5.6.0       | 5.6.2        |
- * | `@workflow/errors`      | 5.1.1 | 5.1.3 | 5.1.4       | 5.2.0       | 5.2.2        |
- * | `@workflow/utils`       | 5.1.0 |       |             |             |              |
+ * | package                 | 1.0.0 | 1.1.0 | 1.2.0–1.4.0 | 1.5.0–1.7.0 | 1.8.0–1.11.0 | 1.12.0–1.16.0 | 1.17.0–1.20.0 |
+ * | ----------------------- | ----- | ----- | ----------- | ----------- | ------------ | ------------- | ------------- |
+ * | `@workflow/core`        | 5.5.0 | 5.6.1 | 5.7.0       | 5.8.0       | 5.9.0        | 5.10.1        | 5.12.0        |
+ * | `@workflow/world`       | 5.2.0 | 5.2.2 | 5.3.0       | 5.4.0       | 5.4.2        | 5.4.5         | 5.5.1         |
+ * | `@workflow/world-local` | 5.3.0 | 5.4.1 | 5.5.0       | 5.6.0       | 5.6.2        | 5.6.6         | 5.7.1         |
+ * | `@workflow/errors`      | 5.1.1 | 5.1.3 | 5.1.4       | 5.2.0       | 5.2.2        | 5.2.5         | 5.3.1         |
+ * | `@workflow/utils`       | 5.1.0 |       |             |             |              |               |               |
  *
  * Only 1.0.0's stamp lists `@workflow/utils`; 1.1.0 and later do not, and the
- * pin follows what eve's own `@workflow/core` 5.9.0 requires (5.2.0). One
+ * pin follows what eve's own `@workflow/core` 5.12.0 requires (5.2.1). One
  * release per set is enabled; the rest of a set's releases stay documented and
  * disabled.
  *
@@ -48,6 +48,10 @@ export const EVE_VERSIONS: readonly EveVersion[] = [
   { version: "1.3.0", enabled: true },
   { version: "1.7.0", enabled: true },
   { version: "1.11.0", enabled: true },
+  { version: "1.12.0", enabled: false },
+  { version: "1.16.0", enabled: true },
+  { version: "1.17.0", enabled: false },
+  { version: "1.20.0", enabled: true },
 ];
 
 const eveVersionUnderTest = process.env.EVE_VERSION;

@@ -2,8 +2,8 @@
 
 An eve release is almost never a reason to do anything here. What matters is
 whether the `@workflow/*` set it bundles moved. The pins here follow the set
-bundled by the eve that Eveland verifies, 1.11.0: core 5.9.0, world 5.4.2,
-world-local 5.6.2 and errors 5.2.2, with utils 5.2.0, which that core requires.
+bundled by the eve that Eveland verifies, 1.20.0: core 5.12.0, world 5.5.1,
+world-local 5.7.1 and errors 5.3.1, with utils 5.2.1, which that core requires.
 eve bundles that set under `dist/src/compiled/@workflow` rather than installing
 it, and records each version in `dist/src/compiled/.vendor-stamp.json`, which is
 what `src/eve-pin-contract.test.ts` and `scripts/eve-pin-drift.mjs` read.
@@ -12,7 +12,8 @@ Workflow pins can move within an eve line, so a line is not a set.
 
 One World version runs inside every eve Eveland hosts, from 1.0.0 up. So the
 real-eve e2e also runs one release of each older set: eve 1.0.0 (core 5.5.0,
-world 5.2.0), 1.1.0 (core 5.6.1), 1.3.0 (core 5.7.0) and 1.7.0 (core 5.8.0).
+world 5.2.0), 1.1.0 (core 5.6.1), 1.3.0 (core 5.7.0), 1.7.0 (core 5.8.0), 1.11.0
+(core 5.9.0) and 1.16.0 (core 5.10.1).
 That proves those bundled runtimes still drive a World built on the newer set.
 A new eve release earns an enabled entry only when its stamp lists a set not
 yet covered.
@@ -82,6 +83,13 @@ And what it leaves unset:
   signed inbox handle (`EVE_INBOX_HANDLE_SECRET`) by token instead of using it
   directly; the write that follows is deduplicated through `hookResumeDedup`.
 - `dynamicWorkflowCode` and `invoke`, which eve does not use.
+- `consumedThrough` and `batchOutcomeBarrier`, which `@workflow/world` 5.5 added
+  for runs that allow speculative decisions. eve 1.12 and later start every run
+  with `allowSpeculativeDecisions: true`; without these two, core waits for its
+  writes where another writer could still change the run's path, and sends each
+  run-ahead write in a request of its own. A run is then slower to get ahead,
+  never wrong. The two `consumedThrough` cases of upstream's in-band fence
+  conformance module skip for that reason.
 
 The queue declares `queueAuthMode: 'skip'`, as upstream's world-postgres does:
 platform dispatch carries the runtime secret instead (`createQueueHandler` in
