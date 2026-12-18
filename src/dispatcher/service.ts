@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 import { makeWorkerUtils, type WorkerUtils } from "graphile-worker";
 import { Pool } from "pg";
 import { runMigrations } from "../migrate.js";
-import { startStorageMaintenanceLoop } from "../storage-maintenance.js";
+import {
+  startStorageMaintenanceLoop,
+  type StorageMaintenanceResult,
+} from "../storage-maintenance.js";
 import { createActivationClient, type ActivationClient } from "./activation-client.js";
 import { createStaticActivationClient } from "./static-activation.js";
 import {
@@ -256,28 +259,8 @@ export async function startDispatcherService(
           maxBatches: config.maintenanceMaxBatches,
           runBatchSize: config.maintenanceRunBatchSize,
         },
-        onResult: (result) => {
-          for (const [role, outcome] of Object.entries(result)) {
-            if (outcome.status === "rejected") {
-              telemetry.emit({
-                severity: "error",
-                eventName: "workflow_dispatcher.storage_maintenance",
-                body: `${role} maintenance failed`,
-                attributes: { role, error: String(outcome.reason) },
-              });
-              continue;
-            }
-            telemetry.emit({
-              severity: "info",
-              eventName: "workflow_dispatcher.storage_maintenance",
-              body: `${role} maintenance completed`,
-              attributes: {
-                role,
-                ...numericAndBooleanAttributes(outcome.value),
-              },
-            });
-          }
-        },
+        onResult: (result) =>
+          reportStorageMaintenance(telemetry, result, config.maintenanceIntervalMs),
         onError: (error) => {
           telemetry.emit({
             severity: "error",
@@ -357,6 +340,43 @@ async function collectCleanupError(
     await operation();
   } catch (error) {
     errors.push(error);
+  }
+}
+
+/**
+ * One event per task. A task that runs longer than the interval is a warning:
+ * the loop skips ticks while a pass is active, so it is then sweeping back to
+ * back, and the database pays for that whether or not anything was deleted.
+ */
+export function reportStorageMaintenance(
+  telemetry: DispatcherTelemetry,
+  result: StorageMaintenanceResult,
+  intervalMs: number,
+): void {
+  for (const [role, outcome] of Object.entries(result)) {
+    if (outcome.status === "rejected") {
+      telemetry.emit({
+        severity: "error",
+        eventName: "workflow_dispatcher.storage_maintenance",
+        body: `${role} maintenance failed`,
+        attributes: { role, error: String(outcome.reason), durationMs: outcome.durationMs },
+      });
+      continue;
+    }
+    const overran = outcome.durationMs > intervalMs;
+    telemetry.emit({
+      severity: overran ? "warn" : "info",
+      eventName: "workflow_dispatcher.storage_maintenance",
+      body: overran
+        ? `${role} maintenance took longer than the maintenance interval`
+        : `${role} maintenance completed`,
+      attributes: {
+        role,
+        ...numericAndBooleanAttributes(outcome.value),
+        durationMs: outcome.durationMs,
+        intervalMs,
+      },
+    });
   }
 }
 

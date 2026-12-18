@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActivationClient } from "./activation-client.js";
-import { startDispatcherService } from "./service.js";
+import { reportStorageMaintenance, startDispatcherService } from "./service.js";
 
 const state = vi.hoisted(() => ({
   calls: [] as string[],
@@ -493,6 +493,70 @@ describe("dispatcher service lifecycle", () => {
       "ownership:release",
       "pool:end",
       "telemetry:shutdown",
+    ]);
+  });
+});
+
+describe("reportStorageMaintenance", () => {
+  const telemetry = () => ({ emit: vi.fn(), shutdown: vi.fn(async () => {}) });
+
+  it("reports each task's duration alongside its counts", () => {
+    const sink = telemetry();
+    reportStorageMaintenance(
+      sink,
+      {
+        streams: {
+          status: "fulfilled",
+          value: { deletedRows: 4, batches: 1, hitBatchLimit: false, lockAcquired: true },
+          durationMs: 1_200,
+        },
+        runs: { status: "rejected", reason: new Error("boom"), durationMs: 30 },
+      },
+      60_000,
+    );
+
+    expect(sink.emit.mock.calls).toEqual([
+      [
+        {
+          severity: "info",
+          eventName: "workflow_dispatcher.storage_maintenance",
+          body: "streams maintenance completed",
+          attributes: {
+            role: "streams",
+            deletedRows: 4,
+            batches: 1,
+            hitBatchLimit: false,
+            lockAcquired: true,
+            durationMs: 1_200,
+            intervalMs: 60_000,
+          },
+        },
+      ],
+      [
+        {
+          severity: "error",
+          eventName: "workflow_dispatcher.storage_maintenance",
+          body: "runs maintenance failed",
+          attributes: { role: "runs", error: "Error: boom", durationMs: 30 },
+        },
+      ],
+    ]);
+  });
+
+  it("warns when a task outlasts the maintenance interval", () => {
+    const sink = telemetry();
+    reportStorageMaintenance(
+      sink,
+      {
+        streams: { status: "fulfilled", value: { deletedRows: 0 }, durationMs: 113_000 },
+        runs: { status: "fulfilled", value: { deletedRuns: 0 }, durationMs: 800 },
+      },
+      60_000,
+    );
+
+    expect(sink.emit.mock.calls.map(([event]) => [event.severity, event.body])).toEqual([
+      ["warn", "streams maintenance took longer than the maintenance interval"],
+      ["info", "runs maintenance completed"],
     ]);
   });
 });
