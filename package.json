@@ -63,10 +63,10 @@
     "check:eve-drift": "node scripts/eve-pin-drift.mjs"
   },
   "dependencies": {
-    "@workflow/errors": "5.2.2",
-    "@workflow/utils": "5.2.0",
-    "@workflow/world": "5.4.2",
-    "@workflow/world-local": "5.6.2",
+    "@workflow/errors": "5.3.1",
+    "@workflow/utils": "5.2.1",
+    "@workflow/world": "5.5.1",
+    "@workflow/world-local": "5.7.1",
     "cbor-x": "1.6.9",
     "drizzle-orm": "0.45.4",
     "graphile-worker": "0.18.1",
@@ -77,9 +77,9 @@
   "devDependencies": {
     "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
-    "@workflow/core": "5.9.0",
-    "@workflow/world-testing": "5.1.11",
-    "eve": "1.11.0",
+    "@workflow/core": "5.12.0",
+    "@workflow/world-testing": "5.1.16",
+    "eve": "1.20.0",
     "oxfmt": "0.82.0",
     "oxlint": "1.97.0",
     "typescript": "~7.0.2",
