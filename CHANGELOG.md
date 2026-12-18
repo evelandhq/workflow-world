@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.2.0](https://github.com/evelandhq/workflow-world/compare/workflow-world-v2.1.3...workflow-world-v2.2.0) (2026-12-18)
+
+
+### Features
+
+* report how long each storage maintenance task ran ([#169](https://github.com/evelandhq/workflow-world/issues/169)) ([cd52155](https://github.com/evelandhq/workflow-world/commit/cd521559c584a5ae79a48f0a99bbee3f3e35b6fe))
+
+
+### Fixes
+
+* find expired stream chunks from their runs instead of scanning every chunk ([#168](https://github.com/evelandhq/workflow-world/issues/168)) ([55cd13e](https://github.com/evelandhq/workflow-world/commit/55cd13e2a9f76599da666eb68461511f1e66ed1d))
+
 ## [2.1.3](https://github.com/evelandhq/workflow-world/compare/workflow-world-v2.1.2...workflow-world-v2.1.3) (2026-12-11)
 
 
