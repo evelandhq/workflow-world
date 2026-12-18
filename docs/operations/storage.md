@@ -48,6 +48,13 @@ member is active, has a later deadline, is persistent, or owns a hook token whos
 reservation has not expired. This protects terminal parents while background
 children, approvals, callbacks, or task-input capabilities remain live.
 
+Each task reports a `workflow_dispatcher.storage_maintenance` event with its
+counts and `durationMs`. A task that runs longer than
+`WORKFLOW_DISPATCHER_MAINTENANCE_INTERVAL_MS` is reported at `warn`: the loop
+skips ticks while a pass is active, so it is then sweeping back to back. Alert
+on that event, or on `durationMs`, because a statement that scans far more
+than it deletes still succeeds and shows up nowhere else.
+
 ### Zero retention
 
 A run started with `$retention: 0` loses its user data when it reaches a

@@ -28,6 +28,14 @@ const defaultDependencies: StorageMaintenanceDependencies = {
   pruneRuns: pruneExpiredWorkflowRuns,
 };
 
+/**
+ * One task's settled result, with how long it ran. A statement that succeeds
+ * but scans far more than it deletes shows up only here.
+ */
+export type TimedSettledResult<T> = PromiseSettledResult<T> & { durationMs: number };
+
+export type StorageMaintenanceResult = Awaited<ReturnType<typeof runStorageMaintenanceOnce>>;
+
 /** Run every storage task in order while isolating individual failures. */
 export async function runStorageMaintenanceOnce(
   pool: Pool,
@@ -54,7 +62,7 @@ export function startStorageMaintenanceLoop(
   options: {
     intervalMs: number;
     maintenance: StorageMaintenanceOptions;
-    onResult?: (result: Awaited<ReturnType<typeof runStorageMaintenanceOnce>>) => void;
+    onResult?: (result: StorageMaintenanceResult) => void;
     onError?: (error: unknown) => void;
   },
   runOnce: (
@@ -70,7 +78,7 @@ export function startStorageMaintenanceLoop(
     if (stopped || active) return;
     active = runOnce(pool, options.maintenance)
       .then((result) => {
-        options.onResult?.(result as Awaited<ReturnType<typeof runStorageMaintenanceOnce>>);
+        options.onResult?.(result as StorageMaintenanceResult);
       })
       .catch((error: unknown) => options.onError?.(error))
       .finally(() => {
@@ -91,10 +99,13 @@ export function startStorageMaintenanceLoop(
   };
 }
 
-async function settle<T>(operation: () => Promise<T>): Promise<PromiseSettledResult<T>> {
+async function settle<T>(operation: () => Promise<T>): Promise<TimedSettledResult<T>> {
+  const started = performance.now();
+  const elapsed = () => Math.round(performance.now() - started);
   try {
-    return { status: "fulfilled", value: await operation() };
+    const value = await operation();
+    return { status: "fulfilled", value, durationMs: elapsed() };
   } catch (reason) {
-    return { status: "rejected", reason };
+    return { status: "rejected", reason, durationMs: elapsed() };
   }
 }

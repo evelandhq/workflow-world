@@ -22,9 +22,30 @@ describe("runStorageMaintenanceOnce", () => {
 
     expect(calls).toEqual(["streams", "runs"]);
     expect(result).toEqual({
-      streams: { status: "fulfilled", value: { deletedRows: 2 } },
-      runs: { status: "fulfilled", value: { deletedRuns: 3 } },
+      streams: { status: "fulfilled", value: { deletedRows: 2 }, durationMs: expect.any(Number) },
+      runs: { status: "fulfilled", value: { deletedRuns: 3 }, durationMs: expect.any(Number) },
     });
+  });
+
+  test("times each task, failed ones included", async () => {
+    const result = await runStorageMaintenanceOnce(
+      {} as Pool,
+      { streamBatchSize: 50, maxBatches: 2, runBatchSize: 5 },
+      {
+        pruneStreams: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 40));
+          return { deletedRows: 0 };
+        },
+        pruneRuns: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 40));
+          throw new Error("runs failed");
+        },
+      },
+    );
+
+    expect(result.streams.durationMs).toBeGreaterThanOrEqual(35);
+    expect(result.runs.status).toBe("rejected");
+    expect(result.runs.durationMs).toBeGreaterThanOrEqual(35);
   });
 
   test("one maintenance failure does not suppress the remaining work", async () => {
