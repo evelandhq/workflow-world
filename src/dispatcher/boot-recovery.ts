@@ -135,6 +135,7 @@ async function recoverActiveRunsForAllTenants(
     name: string;
     deployment_id: string;
     queue_namespace: string;
+    spec_version: number | null;
     has_live_job: boolean;
     has_hook: boolean;
     has_timer: boolean;
@@ -164,6 +165,7 @@ async function recoverActiveRunsForAllTenants(
           and jobs.attempts < jobs.max_attempts
      )
      select runs.tenant_id, runs.id, runs.name, runs.deployment_id, runs.queue_namespace,
+            runs.spec_version,
             ((runs.tenant_id, runs.id) in (select tenant_id, run_id from live_jobs)
               or concat($3::text, runs.tenant_id, ':', runs.id) in (
                 select queue_name from legacy_jobs
@@ -319,9 +321,16 @@ async function recoverActiveRunsForAllTenants(
       // `__wkf_workflow___wkf_workflow_<name>`, which eve rejects with a 400 —
       // and a 400 is non-retryable, so every recovered run dead-lettered.
       id: row.name,
-      // Unstamped, so the dispatcher treats it as an orchestrator delivery of
-      // the run and it takes the run's gate like the run's other deliveries.
-      data: Buffer.from(JSON.stringify({ runId: row.id })),
+      // An orchestrator delivery of the run, so it takes the run's gate like
+      // the run's other deliveries, stamped with the run's spec version as the
+      // runtime stamps its own: core 5.13 answers an unstamped wake of a spec 9
+      // run by queueing it again with the stamp instead of replaying the run.
+      data: Buffer.from(
+        JSON.stringify({
+          runId: row.id,
+          ...(row.spec_version === null ? {} : { runSpecVersion: Number(row.spec_version) }),
+        }),
+      ),
       attempt: 1,
       messageId: messageId as MessageData["messageId"],
       tenantId: row.tenant_id,

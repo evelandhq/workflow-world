@@ -95,11 +95,12 @@ function compareVersions(a, b) {
 }
 
 /**
- * The `@workflow/*` versions an eve 1.0 tarball bundles. eve 1.0 vendors the
- * Workflow runtime into `dist/src/compiled/@workflow` and declares none of it
- * in its manifest, so the registry metadata alone is blind to it: the set is in
- * `dist/src/compiled/.vendor-stamp.json` inside the tarball. Returns an empty
- * set for a tarball without a stamp (every release before 1.0).
+ * The `@workflow/*` versions an eve tarball bundles. eve vendors the Workflow
+ * runtime since 1.0 and does not declare it as a dependency, so the set is read
+ * from eve's own record inside the tarball: the CycloneDX SBOM in
+ * `dist/vendor/sbom.cdx.json` since 1.22, `dist/src/compiled/.vendor-stamp.json`
+ * before. Returns an empty set for a tarball with neither (every release
+ * before 1.0).
  */
 async function bundledWorkflowPins(manifest) {
   const tarballUrl = manifest?.dist?.tarball;
@@ -109,6 +110,8 @@ async function bundledWorkflowPins(manifest) {
   );
   if (!response.ok) fail(`tarball returned ${response.status} ${response.statusText}`);
   const archive = gunzipSync(Buffer.from(await response.arrayBuffer()));
+  const sbom = readTarEntry(archive, "package/dist/vendor/sbom.cdx.json");
+  if (sbom !== undefined) return workflowPinsFromSbom(sbom, manifest.version);
   const stamp = readTarEntry(archive, "package/dist/src/compiled/.vendor-stamp.json");
   if (stamp === undefined) return {};
   let moduleVersions;
@@ -119,6 +122,29 @@ async function bundledWorkflowPins(manifest) {
   }
   return Object.fromEntries(
     Object.entries(moduleVersions ?? {}).filter(([name]) => name.startsWith("@workflow/")),
+  );
+}
+
+/**
+ * The SBOM also lists packages only a vendored dependency brings in, so it can
+ * name one package at several versions (`@workflow/serde`). Such a package has
+ * no single bundled version and is left out.
+ */
+function workflowPinsFromSbom(sbom, eveVersion) {
+  const versions = new Map();
+  try {
+    for (const { name, version } of JSON.parse(sbom.toString("utf8")).components) {
+      if (!name.startsWith("@workflow/")) continue;
+      versions.set(name, (versions.get(name) ?? new Set()).add(version));
+    }
+  } catch (error) {
+    fail(`eve ${eveVersion} has a malformed SBOM: ${error.message}`);
+  }
+  if (versions.size === 0) fail(`eve ${eveVersion} lists no @workflow/* package in its SBOM`);
+  return Object.fromEntries(
+    [...versions]
+      .filter(([, found]) => found.size === 1)
+      .map(([name, [version]]) => [name, version]),
   );
 }
 

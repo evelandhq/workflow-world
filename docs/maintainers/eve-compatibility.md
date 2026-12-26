@@ -2,21 +2,23 @@
 
 An eve release is almost never a reason to do anything here. What matters is
 whether the `@workflow/*` set it bundles moved. The pins here follow the set
-bundled by the eve that Eveland verifies, 1.20.0: core 5.12.0, world 5.5.1,
-world-local 5.7.1 and errors 5.3.1, with utils 5.2.1, which that core requires.
-eve bundles that set under `dist/src/compiled/@workflow` rather than installing
-it, and records each version in `dist/src/compiled/.vendor-stamp.json`, which is
-what `src/eve-pin-contract.test.ts` and `scripts/eve-pin-drift.mjs` read.
+bundled by the eve that Eveland verifies, 1.28.0: core 5.13.2, world 5.5.3,
+world-local 5.7.3, errors 5.3.3 and utils 5.2.2.
+eve bundles that set rather than installing it, and records each version in
+`dist/vendor/sbom.cdx.json`, which is what `src/eve-pin-contract.test.ts` and
+`scripts/eve-pin-drift.mjs` read. Before 1.22 the record was
+`dist/src/compiled/.vendor-stamp.json`; the drift script still reads that one
+for an older release.
 `e2e-tests/eve-versions.mts` is the table of record. Exact patches matter:
 Workflow pins can move within an eve line, so a line is not a set.
 
 One World version runs inside every eve Eveland hosts, from 1.0.0 up. So the
 real-eve e2e also runs one release of each older set: eve 1.0.0 (core 5.5.0,
 world 5.2.0), 1.1.0 (core 5.6.1), 1.3.0 (core 5.7.0), 1.7.0 (core 5.8.0), 1.11.0
-(core 5.9.0) and 1.16.0 (core 5.10.1).
+(core 5.9.0), 1.16.0 (core 5.10.1) and 1.20.0 (core 5.12.0).
 That proves those bundled runtimes still drive a World built on the newer set.
-A new eve release earns an enabled entry only when its stamp lists a set not
-yet covered.
+A new eve release earns an enabled entry only when it records a set not yet
+covered.
 
 ## What this World declares
 
@@ -43,7 +45,10 @@ Its capabilities, each of which fails closed when a World leaves it unset:
   dispatcher and are delivered one at a time, wakes coalescing into the
   delivery in flight, while its step messages keep full parallelism
   (`orchestratorDeliveryRunId` in `src/dispatch-contract.ts`,
-  `src/dispatcher/run-gate.ts`).
+  `src/dispatcher/run-gate.ts`). core 5.13 does not replay a wake that carries no
+  `runSpecVersion` stamp: it queues the same wake with the stamp and returns. So
+  boot recovery stamps the wakes it writes, and the re-run of an unstamped
+  delivery takes the stamp of the wake it absorbed.
 - `atomicStartHook`: `start({ experimental_hook })` admits the run together with
   a Hook on the given token, so a duplicate start is refused with
   `HookConflictError` naming the owner. eve 1.0 starts every session this way

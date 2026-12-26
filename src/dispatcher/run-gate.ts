@@ -188,27 +188,45 @@ export function setAsideDelaySeconds(setAside: number): number {
 
 /**
  * The body a coalesced re-run delivers: the holder's own message, carrying the
- * absorbed wake's hook resume timing and trace when it has one (upstream's
- * `rerunBody`). The holder's own `hookResumeTiming` measured a resume its
- * first delivery already served.
+ * absorbed wake's hook resume timing, trace and event when it has a resume
+ * (upstream's `rerunBody`). The holder's own `hookResumeTiming` and
+ * `wakeEventId` belong to a resume its first delivery already served.
+ *
+ * A holder without a `runSpecVersion` takes the wake's. core 5.13 does not
+ * replay an unstamped wake of a spec 9 run: it queues the same wake with the
+ * stamp and returns, and that wake is the one absorbed here. Re-running the
+ * unstamped body would make it send another, up to `MAX_COALESCED_RERUNS`.
  */
 export function rerunBody(holder: MessageData, wake: PendingWake): Buffer {
   const holderBody = readJson(holder.data);
   // Only an orchestrator delivery holds a gate, and its body is an object; any
   // other body is delivered again as it is.
   if (typeof holderBody !== "object" || holderBody === null) return holder.data;
-  const { hookResumeTiming: _served, ...rest } = holderBody as Record<string, unknown>;
-  const wakeBody = readJson(wake.message.data) as
-    | { hookResumeTiming?: unknown; traceCarrier?: unknown }
-    | undefined;
+  const {
+    hookResumeTiming: _served,
+    wakeEventId: _servedEvent,
+    ...rest
+  } = holderBody as Record<string, unknown>;
+  const parsed = readJson(wake.message.data);
+  const wakeBody = (typeof parsed === "object" && parsed !== null ? parsed : {}) as {
+    hookResumeTiming?: unknown;
+    traceCarrier?: unknown;
+    wakeEventId?: unknown;
+    runSpecVersion?: unknown;
+  };
+  const stamp =
+    rest.runSpecVersion === undefined && wakeBody.runSpecVersion !== undefined
+      ? { runSpecVersion: wakeBody.runSpecVersion }
+      : {};
   const resume =
-    wakeBody && typeof wakeBody === "object" && wakeBody.hookResumeTiming !== undefined
+    wakeBody.hookResumeTiming !== undefined
       ? {
           hookResumeTiming: wakeBody.hookResumeTiming,
           ...(wakeBody.traceCarrier !== undefined ? { traceCarrier: wakeBody.traceCarrier } : {}),
+          ...(wakeBody.wakeEventId !== undefined ? { wakeEventId: wakeBody.wakeEventId } : {}),
         }
       : {};
-  return Buffer.from(JSON.stringify({ ...rest, ...resume }));
+  return Buffer.from(JSON.stringify({ ...rest, ...stamp, ...resume }));
 }
 
 function readJson(data: Buffer): unknown {

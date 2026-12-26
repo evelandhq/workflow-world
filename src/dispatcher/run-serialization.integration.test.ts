@@ -275,6 +275,30 @@ describe.skipIf(!testUrl)("the run gate against graphile", () => {
     expect(peak.get(runId)).toBe(1);
   }, 30_000);
 
+  test("a wake without a spec stamp that the runtime sends back stamped re-runs once", async () => {
+    // What core 5.13 does with an unstamped wake of a spec 9 run: it queues the
+    // same wake with the stamp and returns, without replaying the run.
+    const runId = `wrun_unstamped_${suffix}`;
+    respond = async (delivery) => {
+      if (delivery.runId === runId && delivery.body.runSpecVersion === undefined) {
+        const forwarded = await enqueue({ ...delivery.body, runSpecVersion: 9 });
+        // Held until the forwarded wake has been coalesced into this delivery.
+        await waitFor(
+          async () => (await jobs()).every((job) => job.message_id !== forwarded),
+          10_000,
+          "forwarded wake coalesced",
+        );
+      }
+      return { status: 200, body: { ok: true } };
+    };
+    await enqueue({ runId });
+    await drained();
+    expect(delivered.filter((d) => d.runId === runId).map((d) => d.body.runSpecVersion)).toEqual([
+      undefined,
+      9,
+    ]);
+  }, 60_000);
+
   test("a message carrying data that finds the gate held is delivered later, exactly once", async () => {
     const runId = `wrun_data_${suffix}`;
     let release!: () => void;

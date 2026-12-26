@@ -127,6 +127,37 @@ describe("run gate", () => {
     });
   });
 
+  test("a re-run of a message without a spec stamp takes the stamp of the wake it serves", () => {
+    // core 5.13 answers an unstamped delivery by queueing the same wake with
+    // the stamp. Re-running the unstamped body would only make it do that again.
+    const holder = wake("holder", { runId: "wrun_1" }).message;
+    const stamped = rerunBody(holder, wake("w", { runId: "wrun_1", runSpecVersion: 9 }));
+    expect(JSON.parse(stamped.toString("utf8"))).toEqual({ runId: "wrun_1", runSpecVersion: 9 });
+  });
+
+  test("a re-run names the event of the wake it serves, not the one its first delivery served", () => {
+    const holder = wake("holder", {
+      runId: "wrun_1",
+      runSpecVersion: 9,
+      hookResumeTiming: "served already",
+      wakeEventId: "evnt_served",
+    }).message;
+    const resumed = rerunBody(
+      holder,
+      wake("w", { runId: "wrun_1", hookResumeTiming: "new", wakeEventId: "evnt_new" }),
+    );
+    expect(JSON.parse(resumed.toString("utf8"))).toEqual({
+      runId: "wrun_1",
+      runSpecVersion: 9,
+      hookResumeTiming: "new",
+      wakeEventId: "evnt_new",
+    });
+    expect(JSON.parse(rerunBody(holder, wake("w")).toString("utf8"))).toEqual({
+      runId: "wrun_1",
+      runSpecVersion: 9,
+    });
+  });
+
   test("a set-aside message waits 1 s, doubling, at most 30 s", () => {
     expect([0, 1, 2, 3, 4, 5, 6, 20].map(setAsideDelaySeconds)).toEqual([
       1, 2, 4, 8, 16, 30, 30, 30,
