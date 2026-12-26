@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.4.0](https://github.com/evelandhq/workflow-world/compare/workflow-world-v2.3.0...workflow-world-v2.4.0) (2026-12-26)
+
+
+### Features
+
+* follow the Workflow 5.13 runtime eve 1.28 bundles ([#173](https://github.com/evelandhq/workflow-world/issues/173)) ([06fec20](https://github.com/evelandhq/workflow-world/commit/06fec20c14f59276352c43a8da6a25f99fef4597))
+
+
+### Fixes
+
+* commit a stream's chunks in id order ([#175](https://github.com/evelandhq/workflow-world/issues/175)) ([2ac83e6](https://github.com/evelandhq/workflow-world/commit/2ac83e6b1238c62ce01f39b864c8601a2e91e22d))
+
 ## [2.3.0](https://github.com/evelandhq/workflow-world/compare/workflow-world-v2.2.0...workflow-world-v2.3.0) (2026-12-18)
 
 
