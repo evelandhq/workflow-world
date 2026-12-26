@@ -167,6 +167,11 @@ describe.skipIf(!testUrl)("boot recovery preserves the queue namespace", () => {
     await reenqueueActiveRunsForAllTenants({ pool: admin, workerUtils });
 
     const message = await recoveredMessage(runId);
+    // Stamped with the version the run was created with (5 here).
+    expect(JSON.parse(Buffer.from(message.data).toString("utf8"))).toEqual({
+      runId,
+      runSpecVersion: 5,
+    });
     // Absent rather than empty on the wire, so a dispatcher running older code
     // parses it identically to a message enqueued before the field existed.
     expect(message.queueNamespace).toBeUndefined();

@@ -173,9 +173,9 @@ export function secretMatches(expected: string, received: string | null | undefi
  * due would not.
  *
  * This World creates only spec 9 runs, and the runtime stamps every message of
- * one with its version. A message that names a run but carries no stamp (boot
- * recovery rebuilds one from the run row) still takes that run's gate, the
- * conservative reading.
+ * one with its version, as boot recovery does with the message it rebuilds from
+ * the run row. A message that names a run but carries no stamp (a wake from an
+ * older producer) still takes that run's gate, the conservative reading.
  */
 
 /** The run a queue message belongs to, as its body names it. */

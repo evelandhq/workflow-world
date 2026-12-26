@@ -15,12 +15,13 @@ import { describe, expect, test } from "vitest";
  *
  * The rule is "follow what eve installs", so the expected values are read out of
  * the installed `eve` package rather than written down. eve 1.0 no longer
- * installs them as dependencies: it bundles the Workflow runtime into
- * `dist/src/compiled/@workflow` and records each bundled version in
- * `dist/src/compiled/.vendor-stamp.json`, so that stamp is what is read. That way an eve bump is a
- * one-line devDependency change and this test tells us exactly which packages
- * have to move with it — and it cannot be satisfied by copying numbers from
- * `vercel/eve@main`, which runs ahead of the released tarball.
+ * installs them as dependencies: it bundles the Workflow runtime and records
+ * each bundled version, in `dist/vendor/sbom.cdx.json` since 1.22 and in
+ * `dist/src/compiled/.vendor-stamp.json` before, so that record is what is
+ * read. That way an eve bump is a one-line devDependency change and this test
+ * tells us exactly which packages have to move with it — and it cannot be
+ * satisfied by copying numbers from `vercel/eve@main`, which runs ahead of the
+ * released tarball.
  */
 const require = createRequire(import.meta.url);
 const repoRoot = path.resolve(import.meta.dirname, "..");
@@ -69,19 +70,32 @@ function withBundledRuntimePins(pins: Record<string, string>): Record<string, st
 }
 
 /**
- * The `@workflow/*` versions eve 1.0 bundles, from its vendor stamp. A bundled
- * package is not installed, so nothing resolves it one level down: the stamp
- * names every package in the set, `@workflow/utils` included.
+ * The `@workflow/*` versions eve bundles, from its own record of them. A
+ * bundled package is not installed, so nothing resolves it one level down: the
+ * record names every package in the set, `@workflow/utils` included.
+ *
+ * eve 1.22 replaced the vendor stamp with a CycloneDX SBOM. The SBOM also lists
+ * packages that only a vendored dependency brings in, so it can name one
+ * package at several versions (`@workflow/serde`); such a package has no single
+ * bundled version and is left to eve's own declaration.
  */
 function bundledWorkflowVersions(eveRoot: string): Record<string, string> {
-  const stampPath = path.join(eveRoot, "dist", "src", "compiled", ".vendor-stamp.json");
-  if (!existsSync(stampPath)) return {};
-  const moduleVersions = readJson(stampPath).moduleVersions;
-  if (!moduleVersions || typeof moduleVersions !== "object") return {};
+  const sbomPath = path.join(eveRoot, "dist", "vendor", "sbom.cdx.json");
+  if (!existsSync(sbomPath)) {
+    throw new Error(`eve no longer records its bundled packages in ${sbomPath}`);
+  }
+  const { components } = readJson(sbomPath) as {
+    components: { name: string; version: string }[];
+  };
+  const versions = new Map<string, Set<string>>();
+  for (const { name, version } of components) {
+    if (!name.startsWith("@workflow/")) continue;
+    versions.set(name, (versions.get(name) ?? new Set()).add(version));
+  }
   return Object.fromEntries(
-    Object.entries(moduleVersions as Record<string, string>).filter(([name]) =>
-      name.startsWith("@workflow/"),
-    ),
+    [...versions]
+      .filter(([, found]) => found.size === 1)
+      .map(([name, [version]]) => [name, version!]),
   );
 }
 
