@@ -17,7 +17,7 @@ import {
  * in different processes.
  */
 const testUrl = process.env.WORKFLOW_WORLD_TEST_URL;
-const TENANT = "prj_streams_conformance";
+const TENANT = `p_streams_conformance_${String(process.pid)}${Date.now().toString(36)}`;
 
 type World = ReturnType<typeof createWorld>;
 

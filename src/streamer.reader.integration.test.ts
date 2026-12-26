@@ -55,6 +55,48 @@ describe.skipIf(!testUrl)("stream readers", () => {
     await pool?.end().catch(() => {});
   });
 
+  // Chunk ids order a stream, and a live reader reads on from the last id it
+  // delivered. A chunk that commits under a lower id than one already read
+  // would be in the stream and never reach that reader.
+  test("a live reader gets the chunk of a writer whose clock is behind", async () => {
+    const behind = createWorld({ pool, tenantId: TENANT, deploymentId: "dep_stream_reader" });
+    const name = `strm_behind_${suffix}`;
+    try {
+      const reader = (await world.streams.get(RUN, name)).getReader();
+      await world.streams.write(RUN, name, text("first"));
+      expect(new TextDecoder().decode((await reader.read()).value)).toBe("first");
+
+      const now = Date.now;
+      vi.spyOn(Date, "now").mockImplementation(() => now() - 60_000);
+      await behind.streams.write(RUN, name, text("second"));
+      await behind.streams.writeMulti!(RUN, name, [text("third"), text("fourth")]);
+      vi.restoreAllMocks();
+      await world.streams.close(RUN, name);
+
+      const rest: string[] = [];
+      for (let next = await reader.read(); !next.done; next = await reader.read()) {
+        rest.push(new TextDecoder().decode(next.value));
+      }
+      expect(rest).toEqual(["second", "third", "fourth"]);
+      expect(await collect(await world.streams.get(RUN, name))).toEqual([
+        "first",
+        "second",
+        "third",
+        "fourth",
+      ]);
+    } finally {
+      await behind.close?.();
+    }
+  }, 30_000);
+
+  test("writes issued without waiting for each other keep their order", async () => {
+    const name = `strm_order_${suffix}`;
+    const labels = Array.from({ length: 30 }, (_, index) => `c${String(index)}`);
+    await Promise.all(labels.map((label) => world.streams.write(RUN, name, text(label))));
+    await world.streams.close(RUN, name);
+    expect(await collect(await world.streams.get(RUN, name))).toEqual(labels);
+  }, 30_000);
+
   /** Reads of the chunk table from here on. */
   function chunkReads(): () => number {
     const query = vi.spyOn(pool, "query");
