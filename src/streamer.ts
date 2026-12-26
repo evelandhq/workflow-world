@@ -12,10 +12,10 @@ import type {
   Streamer,
   StreamInfoResponse,
 } from "@workflow/world";
-import { and, asc, eq, gt, lt, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, lt, lte, sql } from "drizzle-orm";
 import { unionAll } from "drizzle-orm/pg-core";
 import type { Pool } from "pg";
-import { monotonicFactory } from "ulid";
+import { incrementBase32, monotonicFactory, TIME_LEN } from "ulid";
 import * as z from "zod";
 import { type Drizzle, Schema } from "./drizzle/index.js";
 import { packStreamChunks, unpackStreamRow } from "./stream-blocks.js";
@@ -37,6 +37,27 @@ const READ_PAGE_ROWS = 128;
 
 /** Rows a reader steps over at a time on its way to a start index; no data is read. */
 const SKIP_PAGE_ROWS = 5000;
+
+/**
+ * Class of the advisory locks that order the writes to one stream. It keeps
+ * them apart from any other two-key advisory lock on the database.
+ */
+const STREAM_LOCK_CLASS = 0x5753_7472;
+
+/**
+ * The second key of a stream's lock: a 32-bit FNV-1a hash of its tenant and
+ * name, as a signed `int4`. Two streams that hash alike only wait for each
+ * other's writes.
+ */
+function streamLockKey(tenantId: string, name: string): number {
+  let hash = 0x811c9dc5;
+  for (const char of Buffer.from(`${tenantId}\u0000${name}`, "utf8")) {
+    hash = Math.imul(hash ^ char, 0x01000193);
+  }
+  return hash | 0;
+}
+
+type ChunkId = `chnk_${string}`;
 
 export type PostgresStreamer = Streamer & {
   /** Stops waking readers. The LISTEN connection is the World's to close. */
@@ -94,6 +115,95 @@ export function createStreamer(
     !Buffer.isBuffer(chunk) ? Buffer.from(chunk) : chunk;
 
   /**
+   * `count` increasing chunk ids above `head`: fresh ones when this process's
+   * clock is past it, otherwise `head`'s timestamp with its random part
+   * incremented, as a monotonic ULID generator does within one millisecond.
+   */
+  const chunkIdsAfter = (head: string | undefined, count: number): ChunkId[] => {
+    const fresh = Array.from({ length: count }, genChunkId);
+    if (head === undefined || fresh[0]! > head) return fresh;
+    const last = head.slice("chnk_".length);
+    const time = last.slice(0, TIME_LEN);
+    let random = last.slice(TIME_LEN);
+    return Array.from({ length: count }, (): ChunkId => {
+      random = incrementBase32(random);
+      return `chnk_${time}${random}`;
+    });
+  };
+
+  // Writes to one stream from this World run one at a time, in call order.
+  // Without it, concurrent writes would take the stream's lock in whatever
+  // order their connections reached the database.
+  const writeQueues = new Map<string, Promise<void>>();
+  const inCallOrder = (name: string, task: () => Promise<void>): Promise<void> => {
+    const run = (writeQueues.get(name) ?? Promise.resolve()).then(task);
+    const tail = run.catch(() => {});
+    writeQueues.set(name, tail);
+    void tail.then(() => {
+      if (writeQueues.get(name) === tail) writeQueues.delete(name);
+    });
+    return run;
+  };
+
+  /**
+   * Appends `count` chunks to a stream, as the physical rows `rowsFor` makes of
+   * their ids.
+   *
+   * Ids order a stream, and a live reader reads on from the last id it
+   * delivered, so a chunk must commit after every chunk with a lower id. Ids
+   * taken before the insert do not guarantee that once a stream has two
+   * writers, whether two steps in one process or two processes with their own
+   * clocks: the lower id can commit second, and a live reader never sees it
+   * although `getChunks` returns it.
+   *
+   * So a write takes the stream's lock, held until it commits, and only then
+   * takes ids above the stream's highest (upstream world-postgres's
+   * `appendChunks`). Under the lock, commit order is id order.
+   *
+   * The NOTIFY follows the commit rather than joining the transaction, as
+   * upstream's does. Committing one takes a lock shared by the whole database,
+   * which here would queue every tenant's stream writes behind each other's
+   * flush, and it only wakes readers, which read in id order.
+   */
+  const append = (
+    _runId: string | Promise<string>,
+    name: string,
+    count: number,
+    rowsFor: (
+      chunkIds: ChunkId[],
+    ) => Omit<typeof streams.$inferInsert, "tenantId" | "streamId" | "runId">[],
+  ): Promise<void> =>
+    inCallOrder(name, async () => {
+      // Await runId if it's a promise to ensure proper flushing
+      const runId = await _runId;
+      const written = await drizzle.transaction(
+        async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(${STREAM_LOCK_CLASS}::int, ${streamLockKey(tenantId, name)}::int)`,
+          );
+          // A statement of its own: its snapshot must follow the lock.
+          const [head] = await tx
+            .select({ id: sql<string>`coalesce(${streams.lastChunkId}, ${streams.chunkId})` })
+            .from(streams)
+            .where(and(eq(streams.tenantId, tenantId), eq(streams.streamId, name)))
+            .orderBy(desc(streams.chunkId))
+            .limit(1);
+          const rows = rowsFor(chunkIdsAfter(head?.id, count));
+          await tx
+            .insert(streams)
+            .values(rows.map((row) => ({ ...row, tenantId, streamId: name, runId })));
+          return rows;
+        },
+        { isolationLevel: "read committed" },
+      );
+      for (const { chunkId } of written) {
+        await notifyStream(
+          JSON.stringify(StreamPublishMessage.encode({ chunkId, streamId: name })),
+        );
+      }
+    });
+
+  /**
    * The chunk id of the first EOF row, if one has been written. A producer that
    * retries a terminal write (lost ACK, overlapping attempts) can append data
    * and EOF rows after it; every read path stops at the first EOF so those rows
@@ -135,29 +245,16 @@ export function createStreamer(
   return {
     streams: {
       async write(_runId: string | Promise<string>, name: string, chunk: string | Uint8Array) {
-        // Await runId if it's a promise to ensure proper flushing
-        const runId = await _runId;
-
-        const chunkId = genChunkId();
-        await drizzle.insert(streams).values({
-          tenantId,
-          chunkId,
-          streamId: name,
-          runId,
-          chunkData: toBuffer(chunk),
-          eof: false,
-          codecVersion: 1,
-          chunkCount: 1,
-          lastChunkId: chunkId,
-        });
-        await notifyStream(
-          JSON.stringify(
-            StreamPublishMessage.encode({
-              chunkId,
-              streamId: name,
-            }),
-          ),
-        );
+        await append(_runId, name, 1, ([chunkId]) => [
+          {
+            chunkId: chunkId!,
+            chunkData: toBuffer(chunk),
+            eof: false,
+            codecVersion: 1,
+            chunkCount: 1,
+            lastChunkId: chunkId!,
+          },
+        ]);
       },
 
       async writeMulti(
@@ -166,28 +263,13 @@ export function createStreamer(
         chunks: (string | Uint8Array)[],
       ) {
         if (chunks.length === 0) return;
-
-        // Generate all chunk IDs up front to preserve ordering
-        const chunkIds = chunks.map(() => genChunkId());
-
-        // Await runId if it's a promise to ensure proper flushing
-        const runId = await _runId;
-
-        const blocks = packStreamChunks(
-          chunks.map((chunk, index) => ({
-            id: chunkIds[index]!,
-            data: toBuffer(chunk),
-          })),
-        );
-
         // One physical row and one NOTIFY per block, while the reader expands
         // the original logical chunks at the public boundary.
-        await drizzle.insert(streams).values(
-          blocks.map((block) => ({
-            tenantId,
+        await append(_runId, name, chunks.length, (chunkIds) =>
+          packStreamChunks(
+            chunks.map((chunk, index) => ({ id: chunkIds[index]!, data: toBuffer(chunk) })),
+          ).map((block) => ({
             chunkId: block.firstChunkId,
-            streamId: name,
-            runId,
             chunkData: block.data,
             eof: false,
             codecVersion: block.codecVersion,
@@ -195,40 +277,12 @@ export function createStreamer(
             lastChunkId: block.lastChunkId,
           })),
         );
-
-        for (const block of blocks) {
-          await notifyStream(
-            JSON.stringify(
-              StreamPublishMessage.encode({
-                chunkId: block.firstChunkId,
-                streamId: name,
-              }),
-            ),
-          );
-        }
       },
 
       async close(_runId: string | Promise<string>, name: string): Promise<void> {
-        // Await runId if it's a promise to ensure proper flushing
-        const runId = await _runId;
-
-        const chunkId = genChunkId();
-        await drizzle.insert(streams).values({
-          tenantId,
-          chunkId,
-          streamId: name,
-          runId,
-          chunkData: Buffer.from([]),
-          eof: true,
-        });
-        await notifyStream(
-          JSON.stringify(
-            StreamPublishMessage.encode({
-              streamId: name,
-              chunkId,
-            }),
-          ),
-        );
+        await append(_runId, name, 1, ([chunkId]) => [
+          { chunkId: chunkId!, chunkData: Buffer.from([]), eof: true },
+        ]);
       },
 
       async getChunks(

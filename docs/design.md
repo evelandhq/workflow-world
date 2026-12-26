@@ -164,7 +164,17 @@ below). And `events.create` reports `maxEvents` on every
 response that carries a run, because the runtime enforces the ceiling and a World
 that omits the field leaves a runaway workflow with no bound at all.
 
-`streams.writeMulti` generates monotonic logical ids up front and packs up to 64 logical chunks / 256 KiB into each v2
+A stream is read in chunk id order, and a live reader reads on from the last id
+it delivered, so commit order has to be id order. A stream write therefore takes
+the stream's transaction-scoped advisory lock and, under it, ids above the
+stream's highest. Without the lock, a second writer (a step running beside
+another, or a process whose clock is behind) could commit a lower id after a
+reader had passed it, and that reader never got the chunk. Writes from one World
+also run in call order. The NOTIFY follows the commit instead of joining the
+transaction as upstream's does: committing one takes a lock shared by the whole
+database, and here many tenants write streams at once.
+
+`streams.writeMulti` packs up to 64 logical chunks / 256 KiB into each v2
 physical row. One NOTIFY names one block; readers expand both one-row-per-chunk
 rows and v2 blocks before applying cursor or index semantics. A `streams.get`
 reader takes in a page of rows when its consumer has room for it and treats a
