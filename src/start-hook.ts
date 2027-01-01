@@ -57,6 +57,13 @@ export type StartHookDecision =
   | { decision: "rejected"; conflictingRunId: string }
   | { decision: "ordinary" };
 
+/**
+ * How often one admission tries to claim its token. A second pass settles an
+ * owner that ended during the first; another is needed only when a further
+ * owner took the token and ended in between.
+ */
+const MAX_CLAIM_ATTEMPTS = 3;
+
 /** The start Hook as the run's `run_created` event carries it. */
 export function admittedStartHook(runId: string, startHook: StartHook): StartHook {
   return { ...startHook, hookId: startHookId(runId) };
@@ -178,81 +185,91 @@ export async function decideStartHookAdmission(
 
   await deleteExpiredDecisions(tx);
 
-  // A Hook whose run ended and whose retention passed no longer holds the
-  // token, and would block the start Hook's unique claim.
-  const released = await tx
-    .delete(hooks)
-    .where(
-      and(
-        eq(hooks.tenantId, tenantId),
-        tokenEquals(startHook.token),
-        exists(ownerRunIsTerminal),
-        or(isNull(hooks.tokenRetentionUntil), lte(hooks.tokenRetentionUntil, sql`now()`)),
-      ),
-    )
-    .returning({ runId: hooks.runId });
-  for (const { runId: previousRunId } of released) {
-    startHookLog("released an ended owner's token", { runId, previousRunId });
-  }
+  for (let attempt = 1; ; attempt++) {
+    // A Hook whose run ended and whose retention passed no longer holds the
+    // token, and would block the start Hook's unique claim.
+    const released = await tx
+      .delete(hooks)
+      .where(
+        and(
+          eq(hooks.tenantId, tenantId),
+          tokenEquals(startHook.token),
+          exists(ownerRunIsTerminal),
+          or(isNull(hooks.tokenRetentionUntil), lte(hooks.tokenRetentionUntil, sql`now()`)),
+        ),
+      )
+      .returning({ runId: hooks.runId });
+    for (const { runId: previousRunId } of released) {
+      startHookLog("released an ended owner's token", { runId, previousRunId });
+    }
 
-  const owner = await findActiveTokenOwner();
-  const [startHookRow] = owner
-    ? []
-    : await tx
-        .insert(hooks)
-        .values({
-          tenantId,
-          runId,
-          hookId: startHookId(runId),
-          token: startHook.token,
-          ownerId: "",
-          projectId: "",
-          environment: "",
-          tokenRetentionUntil:
-            startHook.tokenRetentionUntil === undefined
-              ? undefined
-              : new Date(startHook.tokenRetentionUntil),
-          metadata: startHook.metadata as typeof hooks.$inferInsert.metadata,
-          specVersion,
-          isWebhook: false,
-          isSystem: false,
-          claimsToken: true,
-        })
-        // Untargeted: the other copy of this candidate inserts the same
-        // `hook_id` as well as the same claim.
-        .onConflictDoNothing()
-        .returning({ hookId: hooks.hookId });
+    const owner = await findActiveTokenOwner();
+    const [startHookRow] = owner
+      ? []
+      : await tx
+          .insert(hooks)
+          .values({
+            tenantId,
+            runId,
+            hookId: startHookId(runId),
+            token: startHook.token,
+            ownerId: "",
+            projectId: "",
+            environment: "",
+            tokenRetentionUntil:
+              startHook.tokenRetentionUntil === undefined
+                ? undefined
+                : new Date(startHook.tokenRetentionUntil),
+            metadata: startHook.metadata as typeof hooks.$inferInsert.metadata,
+            specVersion,
+            isWebhook: false,
+            isSystem: false,
+            claimsToken: true,
+          })
+          // Untargeted: the other copy of this candidate inserts the same
+          // `hook_id` as well as the same claim.
+          .onConflictDoNothing()
+          .returning({ hookId: hooks.hookId });
 
-  if (!startHookRow) {
+    if (startHookRow) {
+      return recordDecision(
+        tx,
+        tenantId,
+        runId,
+        startHook,
+        { decision: "accepted" },
+        { decision: "accepted", replayed: false },
+      );
+    }
+
     // Another claim committed first (the unique insert waited for it): the
     // other copy of this same candidate, whose decision is now visible, or
     // another run.
     const raced = await recordedDecision(tx, tenantId, runId, startHook);
     if (raced) return raced;
     const conflictingRunId = owner ?? (await findActiveTokenOwner());
-    if (!conflictingRunId) {
+    if (conflictingRunId) {
+      return recordDecision(
+        tx,
+        tenantId,
+        runId,
+        startHook,
+        { decision: "rejected", conflictingRunId },
+        { decision: "rejected", conflictingRunId },
+      );
+    }
+
+    // The claim is held, but by a run that has ended: a run's end commits its
+    // status before it deletes its Hooks, and the status became visible after
+    // the release above. Each statement reads a fresh snapshot (read
+    // committed), so the next pass releases that Hook.
+    if (attempt === MAX_CLAIM_ATTEMPTS) {
       throw new WorkflowWorldError(
         `The start Hook token of candidate "${runId}" changed owner while being admitted; retry`,
         { status: 503 },
       );
     }
-    return recordDecision(
-      tx,
-      tenantId,
-      runId,
-      startHook,
-      { decision: "rejected", conflictingRunId },
-      { decision: "rejected", conflictingRunId },
-    );
   }
-  return recordDecision(
-    tx,
-    tenantId,
-    runId,
-    startHook,
-    { decision: "accepted" },
-    { decision: "accepted", replayed: false },
-  );
 }
 
 /**

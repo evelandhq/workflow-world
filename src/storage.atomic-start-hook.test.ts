@@ -130,4 +130,46 @@ describe.skipIf(!testUrl)("atomic start Hook", () => {
     expect(HookConflictError.is(refused)).toBe(true);
     expect(refused).toMatchObject({ conflictingRunId: owner.runId });
   });
+
+  test("an owner that ends while a candidate is being decided hands its token over", async () => {
+    // A run's end commits its status first and deletes its Hooks after. Here
+    // the status commits between the admission's release of ended owners, which
+    // still saw a running one, and its insert, which the Hook left behind blocks.
+    const token = `ending:${ulid()}`;
+    const owner = await admit(world!, token);
+
+    let ownerEnded = false;
+    const racingPool = new Pool({ connectionString: testUrl, max: 4 });
+    racingPool.on("connect", (client) => {
+      const query = client.query.bind(client) as (...args: unknown[]) => Promise<unknown>;
+      client.query = (async (...args: unknown[]) => {
+        const result = await query(...args);
+        const [statement] = args as [string | { text?: string }];
+        const text = typeof statement === "string" ? statement : statement.text;
+        if (!ownerEnded && text?.startsWith('delete from "workflow"."workflow_hooks"')) {
+          ownerEnded = true;
+          await pool!.query(
+            `update workflow.workflow_runs set status = 'completed', completed_at = now()
+              where tenant_id = $1 and id = $2`,
+            [TENANT, owner.runId],
+          );
+        }
+        return result;
+      }) as typeof client.query;
+    });
+    const racingWorld = createWorld({
+      pool: racingPool,
+      tenantId: TENANT,
+      deploymentId: "dep_start_hook",
+    });
+    try {
+      const candidate = await admit(racingWorld, token);
+      expect(ownerEnded).toBe(true);
+      expect(candidate.result.run?.startHook).toMatchObject({ token });
+      expect((await world!.hooks.getByToken(token)).runId).toBe(candidate.runId);
+    } finally {
+      await racingWorld.close?.();
+      await racingPool.end();
+    }
+  });
 });
