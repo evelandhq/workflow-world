@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.4.1](https://github.com/evelandhq/workflow-world/compare/workflow-world-v2.4.0...workflow-world-v2.4.1) (2027-01-01)
+
+
+### Fixes
+
+* admit a start Hook whose token's owner has just ended ([#176](https://github.com/evelandhq/workflow-world/issues/176)) ([7e88ed4](https://github.com/evelandhq/workflow-world/commit/7e88ed4bf56cdc8d2969c5040a33abbf8c4fa0b0))
+
 ## [2.4.0](https://github.com/evelandhq/workflow-world/compare/workflow-world-v2.3.0...workflow-world-v2.4.0) (2026-12-26)
 
 
