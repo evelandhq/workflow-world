@@ -444,7 +444,10 @@ Every Hook row claims its token (`claims_token`), and a
 partial unique index allows one claiming row per token in a tenant, so the
 insert, not the preceding read, decides between two admissions, or between an
 admission and another run's `createHook`. A plain creation that loses the
-claim answers `hook_conflict` like any other conflict. The index keys on
+claim answers `hook_conflict` like any other conflict. A run's end commits its
+status before it deletes its Hooks, so an admission can find the claim held by a
+run that has just ended; it releases that Hook and tries again in the same
+transaction, and answers a retryable 503 only after three attempts. The index keys on
 `workflow.hook_token_digest(token)`, a sha256, because a token can run to
 several kilobytes. Past the 24h orphan bound
 (`START_HOOK_CANDIDATE_MAX_AGE_MS`) a candidate is refused permanently with
